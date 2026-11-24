@@ -314,14 +314,98 @@ result_begin() {
 # the next, it makes the return status non-zero.  A suite's assertion counts
 # are read from the runner's own summary line.  No skip: exit 77, a missing
 # count and a missing suite directory are failures.
+#
+# The suites go through a work queue (PTY-44, policies/testing-model.md):
+# one item is one suite, MANAGE_JOBS workers (default nproc) each take the
+# next item, run it with its output in a file of its own and, when it ended,
+# append that file whole to the console under one lock, so the output of two
+# suites never mixes.  The result lines are written in the suite order, so
+# the result file is the one of a serial run.  A suite that shares something
+# with another would carry a resource mark (queue_needs) and run under a
+# lock of that resource; none does now (docs/parallel-tests.md).
+queue_needs() {  # queue_needs <suite name>: "-" or the resource the suite needs
+    case "$1" in
+        *) echo "-" ;;
+    esac
+}
+
+# suite_verdict <exit code> <log>: prints "<status> <assertions> <failed>"
+# and, for a verdict that is not a pass, the reason on stderr.
+suite_verdict() {
+    local code="$1" log="$2" counts a=0 f=0 status
+    counts="$(awk '
+        /^Assertions run: *[0-9]+/ { sub(/^Assertions run: */, ""); a = $1 + 0; have = 1 }
+        /^Assertions failed: *[0-9]+/ { sub(/^Assertions failed: */, ""); f = $1 + 0 }
+        /^[0-9]+ assertions, [0-9]+ failed/ { a = $1 + 0; f = $3 + 0; have = 1 }
+        END { if (have) print a, f + 0 }' "$log")"
+    if [ -n "$counts" ]; then
+        a="${counts% *}"
+        f="${counts#* }"
+    fi
+    if [ "$code" -eq 124 ]; then
+        status=timeout
+        a=0
+        f=0
+    elif [ "$code" -ge 128 ] || { [ "$code" -ne 0 ] && [ -z "$counts" ]; }; then
+        status=crash
+        a=0
+        f=0
+    elif [ "$code" -eq 0 ] && [ -n "$counts" ] && [ "$a" -ge 1 ] && [ "$f" -eq 0 ]; then
+        status=pass
+    else
+        status=fail
+        [ "$f" -ge 1 ] || f=1
+        if [ "$code" -eq 77 ]; then
+            echo "suite exit 77 (skip) is a failure here" >&2
+        elif [ "$code" -eq 0 ]; then
+            echo "suite exit 0 but no usable assertion count" >&2
+        fi
+    fi
+    echo "$status $a $f"
+}
+
+# queue_worker <queue dir> <dir> <wrapper words...>: takes items (lines of
+# "<index> <name> <bin> <needs>") from <queue dir>/order until none is left.
+queue_worker() {
+    local q="$1" dir="$2"
+    shift 2
+    local i name bin res out t0 code status a f
+    while read -r i name bin res; do
+        mkdir "$q/$i.claim" 2> /dev/null || continue
+        out="$q/$i.out"
+        t0="$(date +%s)"
+        code=0
+        if [ "$res" != "-" ]; then
+            ( flock 8; cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ) \
+                8> "$q/lock.$res" > "$out" 2>&1 || code=$?
+        else
+            ( cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ) > "$out" 2>&1 || code=$?
+        fi
+        read -r status a f < <(suite_verdict "$code" "$out" 2>> "$out")
+        {
+            flock 9
+            echo "=== suite $name"
+            cat "$out"
+            if [ "$status" != pass ]; then
+                echo "suite $name: $status (exit $code)" >&2
+            fi
+        } 9>> "$q/console.lock"
+        echo "$name $status $a $f $(( $(date +%s) - t0 ))" > "$q/$i.res"
+    done < "$q/order"
+}
+
 run_suites() {
     local prefix="$1" dir="$2" cats="$3" rc=0
     local -a wrapper=()
     if [ -n "${4:-}" ]; then
         IFS=';' read -r -a wrapper <<< "$4"
     fi
-    local cat bin name log t0 code status counts a f
+    local cat bin name n=0 q jobs w i line st a f secs label
+    local -a names=()
     mkdir -p "$RESULT_DIR/$R_VERB.logs"
+    q="$(mktemp -d "$RESULT_DIR/$R_VERB.queue-XXXXXX")" || return 1
+    case "$q" in "$RESULT_DIR/$R_VERB.queue-"*) ;; *) echo "ERROR: unsafe path: '$q'" >&2; return 1 ;; esac
+    : > "$q/order"
     for cat in $cats; do
         for bin in "$dir/tests/$cat/bin/"*; do
             [ -f "$bin" ] && [ -x "$bin" ] || continue
@@ -329,53 +413,46 @@ run_suites() {
             if [ -n "${SUITE_FILTER:-}" ] && ! [[ "$name" =~ $SUITE_FILTER ]]; then
                 continue
             fi
-            log="$RESULT_DIR/$R_VERB.logs/${prefix//\//-}$name.log"
-            t0="$(date +%s)"
-            code=0
-            echo "=== suite $prefix$name"
-            ( cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" \
-                  ${wrapper[@]+"${wrapper[@]}"} "$bin" ) > "$log" 2>&1 || code=$?
-            cat "$log"
-            counts="$(awk '
-                /^Assertions run: *[0-9]+/ { sub(/^Assertions run: */, ""); a = $1 + 0; have = 1 }
-                /^Assertions failed: *[0-9]+/ { sub(/^Assertions failed: */, ""); f = $1 + 0 }
-                /^[0-9]+ assertions, [0-9]+ failed/ { a = $1 + 0; f = $3 + 0; have = 1 }
-                END { if (have) print a, f + 0 }' "$log")"
-            a=0
-            f=0
-            if [ -n "$counts" ]; then
-                a="${counts% *}"
-                f="${counts#* }"
-            fi
-            if [ "$code" -eq 124 ]; then
-                status=timeout
-                a=0
-                f=0
-            elif [ "$code" -ge 128 ] || { [ "$code" -ne 0 ] && [ -z "$counts" ]; }; then
-                status=crash
-                a=0
-                f=0
-            elif [ "$code" -eq 0 ] && [ -n "$counts" ] && [ "$a" -ge 1 ] && [ "$f" -eq 0 ]; then
-                status=pass
-            else
-                status=fail
-                [ "$f" -ge 1 ] || f=1
-                if [ "$code" -eq 77 ]; then
-                    echo "suite $name: exit 77 (skip) is a failure here" >&2
-                elif [ "$code" -eq 0 ]; then
-                    echo "suite $name: exit 0 but no usable assertion count" >&2
-                fi
-            fi
-            R_SUITES+=("suite: $prefix$name $status $a $f $(( $(date +%s) - t0 ))")
-            R_ASSERT=$((R_ASSERT + a))
-            R_FAILED=$((R_FAILED + f))
-            if [ "$status" != pass ]; then
-                R_BAD=$((R_BAD + 1))
-                rc=1
-                echo "suite $prefix$name: $status (exit $code)" >&2
-            fi
+            names+=("$prefix$name")
+            printf '%03d %s %s %s\n' "$n" "$prefix$name" "$bin" "$(queue_needs "$name")" >> "$q/order"
+            n=$((n + 1))
         done
     done
+    if [ "$n" -gt 0 ]; then
+        jobs="${MANAGE_JOBS:-$(nproc)}"
+        [ "$jobs" -le "$n" ] || jobs="$n"
+        : > "$q/console.lock"
+        echo "--- $R_VERB: $n suites, $jobs workers ---"
+        for w in $(seq "$jobs"); do
+            queue_worker "$q" "$dir" ${wrapper[@]+"${wrapper[@]}"} &
+        done
+        wait
+    fi
+    # Verdicts in the suite order, as a serial run gives them.
+    for i in "${!names[@]}"; do
+        n="$(printf '%03d' "$i")"
+        if [ ! -s "$q/$n.res" ]; then
+            echo "suite ${names[$i]}: not run" >&2
+            R_SUITES+=("suite: ${names[$i]} crash 0 0 0")
+            R_BAD=$((R_BAD + 1))
+            rc=1
+            continue
+        fi
+        read -r label st a f secs < "$q/$n.res"
+        R_SUITES+=("suite: $label $st $a $f $secs")
+        R_ASSERT=$((R_ASSERT + a))
+        R_FAILED=$((R_FAILED + f))
+        cp -- "$q/$n.out" "$RESULT_DIR/$R_VERB.logs/${label//\//-}.log" || rc=1
+        printf '  %-30s %4ss  %s\n' "$label" "$secs" "$st"
+        if [ "$st" != pass ]; then
+            R_BAD=$((R_BAD + 1))
+            rc=1
+        fi
+    done
+    # Only this run's own files, by literal name; the directory goes with rmdir.
+    ( cd "$q" && rm -f -- ./*.out ./*.res ./order ./console.lock ./lock.* \
+        && for c in ./*.claim; do [ ! -d "$c" ] || rmdir "$c"; done ) || return 1
+    rmdir "$q" || return 1
     return "$rc"
 }
 
