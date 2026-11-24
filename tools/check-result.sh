@@ -234,6 +234,43 @@ EOF
       run_suites "" "$tmp/pbuild" unit ) > "$tmp/run.out" 2>&1 || true
     grep -q '^suites: 1$' "$res" || fail "runner: -R did not select one suite"
 
+    # The queue runs suites at the same time: each of two suites waits for
+    # the other's marker, which a serial run can never give (a timeout).
+    # MANAGE_JOBS=1 is the proof the check can fail: the same pair then times out.
+    local par="$tmp/qbuild/tests/unit/bin"
+    mkdir -p "$par"
+    local side other
+    for side in q_a q_b; do
+        other=q_b
+        [ "$side" = q_b ] && other=q_a
+        cat > "$par/$side" <<EOS
+#!/bin/sh
+touch "$tmp/$side.up"
+n=0
+while [ ! -f "$tmp/$other.up" ]; do
+    n=\$((n + 1)); [ \$n -lt 150 ] || exit 3
+    sleep 0.02
+done
+printf '=== output of $side\\nAssertions run:   1\\nAssertions failed:0\\n'
+EOS
+    done
+    chmod +x "$par"/q_*
+    rc=0
+    ( source "$ROOT/manage.sh"
+      result_begin test
+      SUITE_FILTER=""
+      MANAGE_JOBS=2 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
+    [ "$rc" -eq 0 ] || fail "queue: two suites that need each other did not run at once ($(tail -n 3 "$tmp/run.out"))"
+    grep -q '^suites: 2$' "$res" && grep -q '^suite: q_a pass 1 0 ' "$res" && grep -q '^suite: q_b pass 1 0 ' "$res" \
+        || fail "queue: the result file does not list both suites in order"
+    rm -f "$tmp/q_a.up" "$tmp/q_b.up"
+    rc=0
+    ( source "$ROOT/manage.sh"
+      result_begin test
+      SUITE_FILTER=""
+      MANAGE_JOBS=1 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "queue: one worker ran two suites that need each other (the check cannot fail)"
+
     # No suite at all (a build that produced nothing): error, never pass.
     rc=0
     ( source "$ROOT/manage.sh"
@@ -262,9 +299,9 @@ EOF
 cleanup_tmp() {
     local d="$1"
     case "$d" in /tmp/check-result-*) ;; *) return 0 ;; esac
-    ( cd "$d" && rm -rf build pbuild result )
+    ( cd "$d" && rm -rf build pbuild qbuild result )
     rm -f "$d/good.result" "$d/bad.result" "$d/missing.result" "$d/run.out" \
-          "$d/usage.err" "$d/marker" "$d/validate.err"
+          "$d/usage.err" "$d/marker" "$d/validate.err" "$d/q_a.up" "$d/q_b.up"
     rmdir "$d"
 }
 

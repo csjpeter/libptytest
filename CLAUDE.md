@@ -23,7 +23,7 @@ human.
 ## Commands
 
 ```bash
-./manage.sh test       # unit tests (ASAN + UBSan) — run most often
+./manage.sh test       # unit tests (ASAN + UBSan) — run most often; suites run through a work queue, MANAGE_JOBS workers (default nproc), docs/parallel-tests.md
 ./manage.sh pty        # PTY tests (ASAN + UBSan)
 ./manage.sh functional # functional tests: public API, real child, real PTY
 ./manage.sh functional-coverage # every exported function/macro has a row in docs/functional-coverage.md
