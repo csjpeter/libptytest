@@ -11,6 +11,7 @@
 #include "test_helpers.h"
 #include <errno.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #ifndef PTY_FIXTURE
 #error "PTY_FIXTURE must name the fixture binary"
@@ -376,6 +377,29 @@ static void test_large_input_does_not_deadlock(void) {
     pty_close(s);
 }
 
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+static void test_query_flood_does_not_overrun_deadline(void) {
+    /* A child that never reads its input and prints terminal queries: the
+     * answers fill its input queue and must then be dropped, not waited for. */
+    const char *argv[] = { PTY_FIXTURE, "queries", "40000", NULL };
+    PtySession *s = start(80, 24, argv);
+    long t0 = mono_ms();
+    ASSERT(pty_wait_for(s, "NEVER-SHOWN", 1000) == -1, "wait times out");
+    long took = mono_ms() - t0;
+    ASSERT(took < 1500, "wait_for returns within its deadline plus a margin");
+    t0 = mono_ms();
+    int r = pty_settle(s, 200);
+    took = mono_ms() - t0;
+    ASSERT(r == 0, "settles once the child went quiet");
+    ASSERT(took < 3000, "settle is not stretched by undeliverable answers");
+    pty_close(s);
+}
+
 static void test_settle(void) {
     const char *argv[] = { "cat", NULL };
     PtySession *s = start(40, 5, argv);
@@ -460,6 +484,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_wait_exit_killed_by_signal),
         TEST_CASE(test_chatty_child_does_not_deadlock),
         TEST_CASE(test_large_input_does_not_deadlock),
+        TEST_CASE(test_query_flood_does_not_overrun_deadline),
         TEST_CASE(test_settle),
         TEST_CASE(test_wait_for_child_gone),
         TEST_CASE(test_close_grace_lets_child_finish),

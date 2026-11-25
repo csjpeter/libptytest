@@ -18,6 +18,8 @@
  *   frame             draw a coloured box on the alternate screen
  *   linger PATH MS    sleep MS, then write PATH, then exit 0
  *   flood N           print N numbered lines, exit 0
+ *   queries N         raw mode; print N device-attribute queries, then sleep without
+ *                     reading its input
  *   exit N            exit with status N
  */
 
@@ -195,6 +197,13 @@ int main(int argc, char **argv) {
         int n = atoi(argv[2]);
         for (int i = 0; i < n; i++) printf("line-%05d-abcdefghijklmnopqrstuvwxyz\n", i);
         printf("FLOOD-END\n");
+        return 0;
+    }
+    if (strcmp(mode, "queries") == 0 && argc > 2) {
+        int n = atoi(argv[2]);
+        raw_mode();
+        for (int i = 0; i < n; i++) out("\033[c");
+        sleep(30);
         return 0;
     }
     if (strcmp(mode, "exit") == 0 && argc > 2) return atoi(argv[2]);
