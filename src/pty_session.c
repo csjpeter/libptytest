@@ -296,8 +296,24 @@ int pty_send(PtySession *s, const char *bytes, size_t len) {
 
 void pty_flush_responses(PtySession *s) {
     if (!s || !s->screen || s->screen->resp_len == 0) return;
-    if (s->master_fd >= 0)
-        write_all(s, s->screen->resp, s->screen->resp_len, 0);
+    /* Never block: the answers are written while the caller's wait is
+     * running, and a child that does not read its input must not stretch it.
+     * What the full input queue does not take is dropped, as a terminal whose
+     * reader is gone drops it. */
+    if (s->master_fd >= 0) {
+        const char *p = s->screen->resp;
+        size_t left = s->screen->resp_len;
+        while (left > 0) {
+            ssize_t n = write(s->master_fd, p, left);
+            if (n > 0) {
+                p += n;
+                left -= (size_t)n;
+                continue;
+            }
+            if (n < 0 && errno == EINTR) continue;
+            break;                      /* EAGAIN or an error: drop the rest */
+        }
+    }
     s->screen->resp_len = 0;
 }
 
