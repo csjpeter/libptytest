@@ -10,6 +10,7 @@
 
 #include "test_helpers.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -426,6 +427,10 @@ static void linger_path(char *buf, size_t size, const char *tag) {
     snprintf(buf, size, "%s/linger-%s-%d", PTY_TEST_TMPDIR, tag, (int)getpid());
 }
 
+/* The child's 300 ms is the one clock that stays: it stands for a child on
+ * its way out, and a grace period is the time pty_close() gives such a child.
+ * The test does not wait on it: pty_close() returns when the child exits
+ * (or the 3000 ms ceiling passes), and only then the file is looked at. */
 static void test_close_grace_lets_child_finish(void) {
     char path[512];
     linger_path(path, sizeof(path), "grace");
@@ -442,17 +447,33 @@ static void test_close_grace_lets_child_finish(void) {
     ASSERT(exists, "with a grace period the child finished its write");
 }
 
+/* The fixture writes its file only when released through a FIFO.  The test
+ * closes the session first and releases afterwards: a child that survived
+ * pty_close() would take the release and write.  The positive marker that
+ * ends the test is ENXIO from the open: nobody is left reading the FIFO. */
 static void test_close_without_grace_terminates(void) {
-    char path[512];
+    char path[512], fifo[512];
     linger_path(path, sizeof(path), "nograce");
+    linger_path(fifo, sizeof(fifo), "nograce-fifo");
     unlink(path);
-    const char *argv[] = { PTY_FIXTURE, "linger", path, "2000", NULL };
+    unlink(fifo);
+    ASSERT(mkfifo(fifo, 0600) == 0, "mkfifo");
+    const char *argv[] = { PTY_FIXTURE, "await", path, fifo, NULL };
     PtySession *s = start(40, 5, argv);
+    ASSERT_WAIT_FOR(s, "AWAIT-READY", 3000);
     pty_close(s);   /* SIGTERM right away */
+    int fd = open(fifo, O_WRONLY | O_NONBLOCK);
+    int err = errno;
+    if (fd >= 0) {   /* the child is still there: release it, so it writes */
+        ASSERT(write(fd, "x", 1) == 1, "release byte written");
+        close(fd);
+    }
+    ASSERT(fd < 0 && err == ENXIO, "after pty_close no child reads the release FIFO");
     struct stat st;
     int exists = stat(path, &st) == 0;
     unlink(path);
-    ASSERT(!exists, "without one the child was terminated before writing");
+    unlink(fifo);
+    ASSERT(!exists, "without a grace period the child was terminated before writing");
 }
 
 static void test_trace(void) {

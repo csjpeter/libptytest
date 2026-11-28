@@ -61,19 +61,29 @@ static void test_version(void) {
 }
 
 /* pty_drain: non-blocking read of what the child has written */
+typedef struct {
+    PtySession *s;
+    int total;
+    int failed;
+} DrainCtx;
+
+/* One direct pty_drain() per look: the function under test does the reading. */
+static int drained_all(void *ctx) {
+    DrainCtx *d = ctx;
+    int n = pty_drain(d->s);
+    if (n < 0) d->failed = 1;
+    else d->total += n;
+    return d->failed || pty_screen_contains(d->s, "drained");
+}
+
 static void test_drain(void) {
     const char *argv[] = { PTY_FIXTURE, "print", "drained", NULL };
-    PtySession *s = start(20, 3, argv);
-    int total = 0;
-    for (int i = 0; i < 300 && !pty_screen_contains(s, "drained"); i++) {
-        int n = pty_drain(s);
-        ASSERT(n >= 0, "drain does not fail");
-        total += n;
-        if (n == 0) usleep(10000);
-    }
-    ASSERT(total >= 7, "drain returned the bytes it read");
-    ASSERT_SCREEN_CONTAINS(s, "drained");
-    pty_close(s);
+    DrainCtx d = { start(20, 3, argv), 0, 0 };
+    ASSERT(test_wait_cond(drained_all, &d, 3000) == 0, "the drained text arrives");
+    ASSERT(!d.failed, "drain does not fail");
+    ASSERT(d.total >= 7, "drain returned the bytes it read");
+    ASSERT_SCREEN_CONTAINS(d.s, "drained");
+    pty_close(d.s);
 }
 
 /* pty_cell_text, pty_row_text, pty_row_contains, pty_screen_contains */

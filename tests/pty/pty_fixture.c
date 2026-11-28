@@ -17,6 +17,8 @@
  *   winch             print the window size, again on every SIGWINCH
  *   frame             draw a coloured box on the alternate screen
  *   linger PATH MS    sleep MS, then write PATH, then exit 0
+ *   await PATH FIFO   print AWAIT-READY, wait for a release byte on FIFO, then
+ *                     write PATH, then exit 0; with no release it never writes
  *   flood N           print N numbered lines, exit 0
  *   queries N         raw mode; print N device-attribute queries, then sleep without
  *                     reading its input
@@ -26,6 +28,7 @@
 #define _DEFAULT_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +178,28 @@ static int mode_linger(const char *path, int ms) {
     return fclose(fp) == 0 ? 0 : 1;
 }
 
+/* Writes nothing until the test releases it: the test decides, not a clock,
+ * whether the fixture gets to write. */
+static int mode_await(const char *path, const char *fifo) {
+    out("AWAIT-READY\r\n");
+    int fd;
+    do {
+        fd = open(fifo, O_RDONLY);   /* blocks until the test opens it to write */
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) { perror(fifo); return 1; }
+    char c;
+    ssize_t n;
+    do {
+        n = read(fd, &c, 1);
+    } while (n < 0 && errno == EINTR);
+    close(fd);
+    if (n != 1) return 1;            /* no release byte: write nothing */
+    FILE *fp = fopen(path, "w");
+    if (!fp) { perror(path); return 1; }
+    fputs("complete\n", fp);
+    return fclose(fp) == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s MODE [ARGS]\n", argv[0]);
@@ -193,6 +218,7 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "winch") == 0) return mode_winch();
     if (strcmp(mode, "frame") == 0) return mode_frame();
     if (strcmp(mode, "linger") == 0 && argc > 3) return mode_linger(argv[2], atoi(argv[3]));
+    if (strcmp(mode, "await") == 0 && argc > 3) return mode_await(argv[2], argv[3]);
     if (strcmp(mode, "flood") == 0 && argc > 2) {
         int n = atoi(argv[2]);
         for (int i = 0; i < n; i++) printf("line-%05d-abcdefghijklmnopqrstuvwxyz\n", i);
