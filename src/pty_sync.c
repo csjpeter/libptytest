@@ -73,23 +73,32 @@ int pty_read_and_feed(PtySession *s) {
     return 0;
 }
 
+/* How long pty_drain() waits for data the kernel has not delivered yet. */
+#define PTY_DRAIN_LATE_MS 15
+
 int pty_drain(PtySession *s) {
     if (!s || s->master_fd < 0) return 0;
     int total = 0;
-    /* Retry on EAGAIN — the kernel may need a moment to deliver buffered PTY
-     * data after the slave side closes (POLLHUP race on a non-blocking
-     * master). */
-    for (int attempt = 0; attempt < 3; attempt++) {
-        for (;;) {
-            int n = pty_read_and_feed(s);
-            if (n > 0) { total += n; continue; }
-            if (n == -2) break; /* nothing right now: retry after a pause */
-            return total;       /* EIO/EOF: slave closed and buffer empty */
-        }
-        if (total > 0) break;
-        usleep(5000);
+    /* Nothing right now (EAGAIN) may still mean data on its way: the kernel
+     * can need a moment to deliver buffered PTY data after the slave side
+     * closes (POLLHUP race on a non-blocking master).  Poll for it with a
+     * short deadline instead of fixed pauses: the wait ends the moment data
+     * arrives, or at EOF/EIO. */
+    long deadline = pty_now_ms() + PTY_DRAIN_LATE_MS;
+    for (;;) {
+        int n = pty_read_and_feed(s);
+        if (n > 0) { total += n; continue; }
+        if (n != -2) return total;  /* EIO/EOF: slave closed and buffer empty */
+        if (total > 0) return total;
+        long remaining = deadline - pty_now_ms();
+        if (remaining <= 0) return total;
+        struct pollfd pfd = { .fd = s->master_fd, .events = POLLIN };
+        int r = poll(&pfd, 1, (int)remaining);
+        if (r < 0 && errno != EINTR) return total;
+        /* POLLHUP without POLLIN returns at once and says nothing about
+         * late data: look again in 1 ms steps instead of spinning. */
+        if (r > 0 && !(pfd.revents & POLLIN)) poll(NULL, 0, 1);
     }
-    return total;
 }
 
 /* Waits up to @p timeout_ms for output and processes it.
@@ -124,7 +133,9 @@ int pty_wait_until(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms) 
         if (pred(s, ctx)) return 0;
         if (r < 0) {
             /* The child is gone; one more drain in case the kernel delivered
-             * data after the hangup. */
+             * data after the hangup.  The pause stays: after POLLHUP no
+             * event announces late data, so a poll() would return at once
+             * and there is no condition to wait on. */
             usleep(10000);
             pty_drain(s);
             return pred(s, ctx) ? 0 : -1;
