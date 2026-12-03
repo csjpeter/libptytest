@@ -66,6 +66,15 @@ endif()
 
 include(GNUInstallDirs)
 
+# The series (0.MINOR while the major is 0, else MAJOR) is the SONAME and
+# names the packages and every path of the -dev package, so that two series
+# install side by side (policies/packaging-and-release-model.md).
+ptytest_series(PTYTEST_SERIES "${PROJECT_VERSION}")
+string(REPLACE "." "" PTYTEST_MAN_SUFFIX "ptytest${PTYTEST_SERIES}")
+set(PTYTEST_INSTALL_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}/ptytest${PTYTEST_SERIES}")
+set(PTYTEST_INSTALL_DEVLIBDIR  "${CMAKE_INSTALL_LIBDIR}/ptytest${PTYTEST_SERIES}")
+set(PTYTEST_INSTALL_CMAKEDIR   "${CMAKE_INSTALL_LIBDIR}/cmake/ptytest-${PTYTEST_SERIES}")
+
 set(PTYTEST_WARNINGS -Wall -Wextra -Wshadow -Wstrict-prototypes -Wformat=2
     -Werror=null-dereference)
 
@@ -114,7 +123,7 @@ find_library(PTYTEST_UTIL_LIB util)
 function(ptytest_configure_target _tgt)
     target_include_directories(${_tgt}
         PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-                $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/ptytest>
+                $<INSTALL_INTERFACE:${PTYTEST_INSTALL_INCLUDEDIR}>
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(${_tgt} PRIVATE
         PTYTEST_VERSION_STRING="${PTYTEST_VERSION}")
@@ -129,8 +138,8 @@ add_library(ptytest SHARED ${PTYTEST_SOURCES})
 ptytest_configure_target(ptytest)
 set_target_properties(ptytest PROPERTIES
     OUTPUT_NAME ptytest
-    VERSION     ${PROJECT_VERSION}
-    SOVERSION   ${PROJECT_VERSION_MAJOR}
+    VERSION     ${PTYTEST_VERSION}
+    SOVERSION   ${PTYTEST_SERIES}
     C_VISIBILITY_PRESET hidden
     PUBLIC_HEADER "${PTYTEST_PUBLIC_HEADERS}")
 target_link_options(ptytest PRIVATE ${PTYTEST_HARDENING_LINK} "LINKER:--as-needed")
@@ -189,6 +198,9 @@ set(PTYTEST_MAN3_ALIASES
     pty_wait_region_style:pty_wait_region)
 
 set(PTYTEST_MAN_OUT "${CMAKE_BINARY_DIR}/man")
+# The installed pages: the same, with the series in the extension
+# (3ptytest01), so that they do not collide with those of another series.
+set(PTYTEST_MAN_STAGE "${CMAKE_BINARY_DIR}/man-install")
 set(PTYTEST_MAN_GZ "")
 foreach(_entry IN ITEMS ${PTYTEST_MAN3_PAGES} libptytest@7)
     if(_entry MATCHES "@7$")
@@ -209,6 +221,17 @@ foreach(_entry IN ITEMS ${PTYTEST_MAN3_PAGES} libptytest@7)
         DEPENDS "${_src}"
         COMMENT "Compressing man page ${_page}.${_sec}")
     list(APPEND PTYTEST_MAN_GZ "${_dst}.gz")
+
+    set(_inst "${PTYTEST_MAN_STAGE}/man${_sec}/${_page}.${_sec}${PTYTEST_MAN_SUFFIX}")
+    add_custom_command(
+        OUTPUT  "${_inst}.gz"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${PTYTEST_MAN_STAGE}/man${_sec}"
+        COMMAND "${CMAKE_COMMAND}" "-DSRC=${_src}" "-DDST=${_inst}"
+                "-DSUFFIX=${PTYTEST_MAN_SUFFIX}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/man-stage.cmake"
+        DEPENDS "${_src}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/man-stage.cmake"
+        COMMENT "Staging man page ${_page}.${_sec}")
+    list(APPEND PTYTEST_MAN_GZ "${_inst}.gz")
 endforeach()
 
 set(PTYTEST_MAN_LINKS "")
@@ -222,6 +245,14 @@ foreach(_alias IN LISTS PTYTEST_MAN3_ALIASES)
                 "${_to}.3.gz" "${PTYTEST_MAN_OUT}/man3/${_from}.3.gz"
         DEPENDS "${PTYTEST_MAN_OUT}/man3/${_to}.3.gz")
     list(APPEND PTYTEST_MAN_LINKS "${PTYTEST_MAN_OUT}/man3/${_from}.3.gz")
+
+    set(_inst "${PTYTEST_MAN_STAGE}/man3/${_from}.3${PTYTEST_MAN_SUFFIX}.gz")
+    add_custom_command(
+        OUTPUT  "${_inst}"
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink
+                "${_to}.3${PTYTEST_MAN_SUFFIX}.gz" "${_inst}"
+        DEPENDS "${PTYTEST_MAN_STAGE}/man3/${_to}.3${PTYTEST_MAN_SUFFIX}.gz")
+    list(APPEND PTYTEST_MAN_LINKS "${_inst}")
 endforeach()
 add_custom_target(ptytest_man ALL DEPENDS ${PTYTEST_MAN_GZ} ${PTYTEST_MAN_LINKS})
 
@@ -230,8 +261,8 @@ add_custom_target(ptytest_man ALL DEPENDS ${PTYTEST_MAN_GZ} ${PTYTEST_MAN_LINKS}
 # every binary package.
 # ---------------------------------------------------------------------------
 set(PTYTEST_MAINTAINER "Péter Császár <csjpeter@gmail.com>")
-set(PTYTEST_PKG_RUNTIME "libptytest${PROJECT_VERSION_MAJOR}")
-set(PTYTEST_PKG_DEV     "libptytest-dev")
+set(PTYTEST_PKG_RUNTIME "libptytest${PTYTEST_SERIES}")
+set(PTYTEST_PKG_DEV     "libptytest${PTYTEST_SERIES}-dev")
 
 file(WRITE "${CMAKE_BINARY_DIR}/debian-doc/copyright"
 "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -283,9 +314,10 @@ ptytest_write_changelog("${PTYTEST_PKG_DEV}")
 # ---------------------------------------------------------------------------
 # Install rules: the list of what the software consists of.
 #
-#   runtime  libptytest.so.N                    -> libptytestN
+#   runtime  libptytest.so.S                    -> libptytestS
 #   dev      headers, libptytest.so, .a, pkg-config, CMake package,
-#            man pages (3 and 7)                -> libptytest-dev
+#            man pages (3 and 7)                -> libptytestS-dev
+# S is the series; every file of the dev package carries it in its path.
 # ---------------------------------------------------------------------------
 include(CMakePackageConfigHelpers)
 
@@ -293,28 +325,41 @@ install(TARGETS ptytest ptytest_static
         EXPORT ptytestTargets
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
                 COMPONENT runtime
-                NAMELINK_COMPONENT dev
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+                NAMELINK_SKIP
+        ARCHIVE DESTINATION "${PTYTEST_INSTALL_DEVLIBDIR}"
                 COMPONENT dev
-        PUBLIC_HEADER DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ptytest"
+        PUBLIC_HEADER DESTINATION "${PTYTEST_INSTALL_INCLUDEDIR}"
                 COMPONENT dev)
+# The linker name, in the series directory: -L of that directory finds it, and
+# the program records the SONAME.
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/devlink")
+file(CREATE_LINK "../libptytest.so.${PTYTEST_SERIES}"
+     "${CMAKE_BINARY_DIR}/devlink/libptytest.so" SYMBOLIC)
+install(FILES "${CMAKE_BINARY_DIR}/devlink/libptytest.so"
+        DESTINATION "${PTYTEST_INSTALL_DEVLIBDIR}"
+        COMPONENT dev)
 
 install(EXPORT ptytestTargets
         NAMESPACE ptytest::
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ptytest"
+        DESTINATION "${PTYTEST_INSTALL_CMAKEDIR}"
         COMPONENT dev)
 
 configure_package_config_file(
     "${CMAKE_SOURCE_DIR}/cmake/ptytestConfig.cmake.in"
     "${CMAKE_BINARY_DIR}/ptytestConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ptytest")
+    INSTALL_DESTINATION "${PTYTEST_INSTALL_CMAKEDIR}")
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(PTYTEST_CMAKE_COMPAT SameMinorVersion)
+else()
+    set(PTYTEST_CMAKE_COMPAT SameMajorVersion)
+endif()
 write_basic_package_version_file(
     "${CMAKE_BINARY_DIR}/ptytestConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion)
+    COMPATIBILITY ${PTYTEST_CMAKE_COMPAT})
 install(FILES "${CMAKE_BINARY_DIR}/ptytestConfig.cmake"
               "${CMAKE_BINARY_DIR}/ptytestConfigVersion.cmake"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ptytest"
+        DESTINATION "${PTYTEST_INSTALL_CMAKEDIR}"
         COMPONENT dev)
 
 if(PTYTEST_UTIL_LIB)
@@ -323,12 +368,12 @@ else()
     set(PTYTEST_PC_LIBS_PRIVATE "")
 endif()
 configure_file("${CMAKE_SOURCE_DIR}/cmake/libptytest.pc.in"
-               "${CMAKE_BINARY_DIR}/libptytest.pc" @ONLY)
-install(FILES "${CMAKE_BINARY_DIR}/libptytest.pc"
+               "${CMAKE_BINARY_DIR}/ptytest-${PTYTEST_SERIES}.pc" @ONLY)
+install(FILES "${CMAKE_BINARY_DIR}/ptytest-${PTYTEST_SERIES}.pc"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
         COMPONENT dev)
 
-install(DIRECTORY "${PTYTEST_MAN_OUT}/man3" "${PTYTEST_MAN_OUT}/man7"
+install(DIRECTORY "${PTYTEST_MAN_STAGE}/man3" "${PTYTEST_MAN_STAGE}/man7"
         DESTINATION "${CMAKE_INSTALL_MANDIR}"
         COMPONENT dev)
 
@@ -453,9 +498,9 @@ set(CPACK_RPM_RUNTIME_PACKAGE_SUMMARY
     "PTY-driven, cell-exact test library for terminal programs")
 set(CPACK_RPM_DEV_PACKAGE_SUMMARY
     "PTY-driven, cell-exact test library for terminal programs - development")
-set(CPACK_RPM_RUNTIME_PACKAGE_NAME "libptytest")
-set(CPACK_RPM_DEV_PACKAGE_NAME     "libptytest-devel")
-set(CPACK_RPM_DEV_PACKAGE_REQUIRES "libptytest = ${PTYTEST_VERSION}")
+set(CPACK_RPM_RUNTIME_PACKAGE_NAME "${PTYTEST_PKG_RUNTIME}")
+set(CPACK_RPM_DEV_PACKAGE_NAME     "${PTYTEST_PKG_RUNTIME}-devel")
+set(CPACK_RPM_DEV_PACKAGE_REQUIRES "${PTYTEST_PKG_RUNTIME} = ${PTYTEST_VERSION}")
 set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
 set(CPACK_RPM_RUNTIME_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_DEV_FILE_NAME RPM-DEFAULT)

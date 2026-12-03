@@ -881,7 +881,7 @@ relation_verdict() {
 
 # Every Depends, Pre-Depends, Recommends and Suggests of the built .debs
 # allows newer versions: no "(=", "(<<" or "(<=" -- except on a package this
-# same build produced (libptytest-dev on libptytest0), which is upgraded
+# same build produced (libptytestS-dev on libptytestS), which is upgraded
 # together with it.  The shlibs file is held to the same rule, since every
 # consumer inherits it.  See policies/packaging-and-release-model.md,
 # "Dependencies only ever look upward".
@@ -958,13 +958,17 @@ run_consumer() {
     local libdir
     libdir="$(dirname "$(find "$root" -name 'libptytest.so.*' -type f | head -n 1)")"
     local pc_dir="$libdir/pkgconfig"
+    # The module carries the series (ptytest-0.1): take the one the package has.
+    local pc module
+    pc="$(find "$pc_dir" -name 'ptytest-*.pc')"
+    module="$(basename "$pc" .pc)"
 
     echo "=== pkg-config ==="
     local cflags libs
     cflags="$(PKG_CONFIG_SYSROOT_DIR="$root" PKG_CONFIG_LIBDIR="$pc_dir" \
-              pkg-config --cflags libptytest)"
+              pkg-config --cflags "$module")"
     libs="$(PKG_CONFIG_SYSROOT_DIR="$root" PKG_CONFIG_LIBDIR="$pc_dir" \
-            pkg-config --libs libptytest)"
+            pkg-config --libs "$module")"
     echo "cflags: $cflags"
     echo "libs:   $libs"
     # shellcheck disable=SC2086

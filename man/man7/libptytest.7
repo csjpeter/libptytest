@@ -284,7 +284,7 @@ instrumentation, whose data files are written during exit and are left
 truncated by a signal arriving at that moment.
 .SH LINKING
 .EX
-cc \-o my\-test my\-test.c $(pkg\-config \-\-cflags \-\-libs libptytest)
+cc \-o my\-test my\-test.c $(pkg\-config \-\-cflags \-\-libs ptytest\-0.1)
 .EE
 .PP
 or, with CMake:
@@ -293,6 +293,18 @@ or, with CMake:
 find_package(ptytest 0.1 REQUIRED)
 target_link_libraries(my\-test PRIVATE ptytest::ptytest)
 .EE
+.PP
+The
+.B 0.1
+is the series (major and minor while the major is 0): the SONAME is
+.BR libptytest.so.0.1 ,
+the packages are
+.B libptytest0.1
+and
+.BR libptytest0.1\-dev ,
+the headers are in
+.IR /usr/include/ptytest0.1/ .
+The CMake target and the pkg\-config module add the include path.
 .PP
 The source tree can also be used with
 .BR add_subdirectory() ,

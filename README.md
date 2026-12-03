@@ -1,8 +1,18 @@
 # libptytest
 
-**Class: Library** — ships `libptytest0` (shared library) and `libptytest-dev`
-(headers, static library, pkg-config and CMake files, man pages).
+**Class: Library** — ships `libptytest0.1` (shared library, SONAME
+`libptytest.so.0.1`) and `libptytest0.1-dev` (headers, static library,
+pkg-config and CMake files, man pages).
 See `policies/packaging-and-release-model.md` in the workspace.
+
+**The series rule:** while the major is `0` the series is major and minor
+(`0.1`), from `1` on it is the major. The series is the SONAME and names both
+packages; a break in the second number is a new series, the third and fourth
+numbers never change it. The `-dev` package carries it in every path, so two
+series install side by side: headers in `/usr/include/ptytest0.1/`, the
+linker name and static library in `/usr/lib/<triplet>/ptytest0.1/`,
+pkg-config name `ptytest-0.1`, CMake package version `0.1`, man pages with the
+extension suffix `ptytest01`. Dependencies ask for at least a version.
 
 A C library for testing interactive terminal programs **character by
 character**. It runs the real program inside a pseudo-terminal, sends it real
@@ -96,7 +106,7 @@ static void test_menu(void) {
 Linking:
 
 ```sh
-cc -o my-test my-test.c $(pkg-config --cflags --libs libptytest)
+cc -o my-test my-test.c $(pkg-config --cflags --libs ptytest-0.1)
 ```
 
 ```cmake

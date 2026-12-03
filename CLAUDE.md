@@ -73,9 +73,11 @@ Tests are declared one per line in `tests/CMakeLists.txt` as
 - **Every public function has a man page**, and the page matches the header.
   A new function goes into `man/man3/`, `libptytest.3` and the alias list in
   `CMakeLists.txt`.
-- The ABI is versioned by `SOVERSION` (= major version). Removing or changing
-  an exported function's signature is a major version bump and a package
-  rename (`libptytest0` → `libptytest1`).
+- The ABI is versioned by `SOVERSION` = the series (`MAJOR.MINOR` while the
+  major is 0, else `MAJOR`; `ptytest_series()`), which also names the packages
+  (`libptytest0.1`, `libptytest0.1-dev`) and every `-dev` path. Removing or
+  changing an exported function's signature is a break: a new series, and the
+  owner's decision.
 - **Every source file and script has the four-line header** (SPDX tag,
   copyright, `Created:` date, purpose); `./manage.sh licence` checks it.
 - Source, comments and documentation are in English.
