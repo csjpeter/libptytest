@@ -14,9 +14,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULE="$ROOT/cmake/ptytest_version.cmake"
 
-tmp="/tmp/check-version-$$"
+mkdir -p "$ROOT/build/_selftest"
+tmp="$ROOT/build/_selftest/check-version-$$"
 mkdir "$tmp"
-trap 'cd /; rm -rf "/tmp/check-version-$$"' EXIT
+# The scratch lies inside this repository: git must not find it from there.
+export GIT_CEILING_DIRECTORIES="$ROOT/build/_selftest"
+trap 'cd "$ROOT/build/_selftest" && rm -rf "check-version-$$"' EXIT
 
 fails=0
 fail() { echo "check-version: FAIL: $1" >&2; fails=$((fails + 1)); }
@@ -82,7 +85,8 @@ mkdir "$tmp/top"
 if out="$(cmake -S "$tmp/shallow" -B "$tmp/top" 2>&1)"; then
     fail "shallow top-level clone was accepted: $out"
 else
-    case "$out" in
+    # CMake wraps its message, so the words are matched across lines.
+    case "$(tr -s ' \n' '  ' <<<"$out")" in
         *"shallow clone"*) ;;
         *) fail "shallow refusal has no explanation: $out" ;;
     esac

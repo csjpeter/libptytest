@@ -32,7 +32,8 @@ PACKAGE_DIR="$BUILD_DIR/packages"
 RESULT_DIR="${MANAGE_RESULT_DIR:-$BUILD_DIR/result}"
 
 # A suite that runs longer than this is a timeout (seconds).
-SUITE_TIMEOUT="${MANAGE_SUITE_TIMEOUT:-120}"
+# Larger than the bound of wait_for_quiet_machine() (tests/common).
+SUITE_TIMEOUT="${MANAGE_SUITE_TIMEOUT:-600}"
 
 # One line per run of a verb: "<UTC time> <verb> <seconds>s <ok|fail>".  The
 # override exists so that tools/check-timing.sh can test the record without
@@ -70,8 +71,11 @@ Commands:
                         /var/lib/lxc-bases (this project has none: says so, exit 0)
   build                 Release build (build/)
   debug                 Debug build with ASAN + UBSan (build/_debug)
-  test [-R REGEX]       Unit tests, ASAN + UBSan -- the command run most often
-  pty [-R REGEX]        PTY tests: real programs through a real PTY, ASAN + UBSan
+  test [NAME...]        Unit tests, ASAN + UBSan -- the command run most often.
+                        NAME: a suite, SUITE:TEST or a test, globs allowed;
+                        -R REGEX selects suites; --list prints every name.  A
+                        named run writes no result file
+  pty [NAME...]         PTY tests: real programs through a real PTY, ASAN + UBSan
   coverage              Line coverage of src/: unit alone, functional+pty tests
                         alone, and all together; fails if any is below its
                         threshold; leaves the counters in build/coverage/{unit,external}
@@ -81,16 +85,21 @@ Commands:
                         that declared tests and build/tests/*/bin/ agree
   licence               Self-test tools/check-licence.sh, then check that every
                         file and declaration says GPL-3.0-only
-  functional [-R REGEX] Functional tests (tests/functional): the library through its
+  functional [NAME...]  Functional tests (tests/functional): the library through its
                         shared interface, a real child and a real PTY, ASAN + UBSan
   functional-coverage   Self-test tools/check-functional-coverage.sh, then fail if an
                         exported function or macro has no row in the map
                         docs/functional-coverage.md
   private-names         Self-test tools/check-private-names.sh, then fail if a
                         tracked file names the owner's private domain
-  check                 QA 1: licence, private-names, functional-coverage, test-bins,
-                        version, unit, pty, functional, package, consumer, the
-                        package-output check and the self-tests; no valgrind and
+  scripts               The independent checks of check, in a queue: licence,
+                        private-names, functional-coverage, test-bins,
+                        test-sleeps, version, tag-build-test, timing-log,
+                        test-base-check, qa-levels-test
+  test-sleeps           Self-test tools/check-test-sleeps.sh, then fail on a sleep
+                        in test code outside the wait helper
+  check                 QA 1: scripts, unit, pty, functional, package, consumer,
+                        package-output; no valgrind and
                         no coverage.  When every path changed against the mainline
                         is non-code (NON_CODE_PATHS) the suites are skipped and
                         it says so.  Prints a summary to compare against CI
@@ -126,8 +135,8 @@ Tests are declared in tests/CMakeLists.txt and built into
 build/tests/<category>/bin/<name> (here: build/_test/tests/... for test/pty).
 test, functional, pty, valgrind and coverage write build/result/<verb>.result.
 One suite, or one test of a suite:
-  ./manage.sh test -R test_screen
-  build/_test/tests/unit/bin/test_screen test_utf8   (substring filter; -l lists)
+  ./manage.sh test test_screen
+  ./manage.sh test test_screen:test_utf8
 USAGE
 }
 
@@ -182,6 +191,13 @@ run_licence() {
 run_private_names() {
     "$SCRIPT_DIR/tools/check-private-names.sh" --self-test
     "$SCRIPT_DIR/tools/check-private-names.sh"
+}
+
+# test-sleeps: the wait helper is the only place that sleeps; the checker
+# must be able to fail (its self-test), then the tree.
+run_test_sleeps() {
+    "$SCRIPT_DIR/tools/check-test-sleeps.sh" --self-test
+    "$SCRIPT_DIR/tools/check-test-sleeps.sh"
 }
 
 # test-bins: the checker must be able to fail (its self-test), then the
@@ -329,6 +345,10 @@ queue_needs() {  # queue_needs <suite name>: "-" or the resource the suite needs
     esac
 }
 
+# The suites and tests of a named run: SELECT[suite]="*" (all of it) or
+# "test test ...".  Empty: every suite.
+declare -A SELECT=()
+
 # suite_verdict <exit code> <log>: prints "<status> <assertions> <failed>"
 # and, for a verdict that is not a pass, the reason on stderr.
 suite_verdict() {
@@ -375,11 +395,17 @@ queue_worker() {
         out="$q/$i.out"
         t0="$(date +%s)"
         code=0
+        local -a args=()
+        # A named run of single tests: "-x NAME..." for this suite.
+        if [ -n "${SELECT[${name##*/}]:-}" ] && [ "${SELECT[${name##*/}]}" != "*" ]; then
+            read -r -a args <<< "-x ${SELECT[${name##*/}]}"
+        fi
         if [ "$res" != "-" ]; then
-            ( flock 8; cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ) \
+            ( flock 8; cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ${args[@]+"${args[@]}"} ) \
                 8> "$q/lock.$res" > "$out" 2>&1 || code=$?
         else
-            ( cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ) > "$out" 2>&1 || code=$?
+            ( cd "$dir/tests" && exec timeout "$SUITE_TIMEOUT" "$@" "$bin" ${args[@]+"${args[@]}"} ) \
+                > "$out" 2>&1 || code=$?
         fi
         read -r status a f < <(suite_verdict "$code" "$out" 2>> "$out")
         {
@@ -411,6 +437,9 @@ run_suites() {
             [ -f "$bin" ] && [ -x "$bin" ] || continue
             name="$(basename "$bin")"
             if [ -n "${SUITE_FILTER:-}" ] && ! [[ "$name" =~ $SUITE_FILTER ]]; then
+                continue
+            fi
+            if [ "${#SELECT[@]}" -gt 0 ] && [ -z "${SELECT[$name]:-}" ]; then
                 continue
             fi
             names+=("$prefix$name")
@@ -460,19 +489,95 @@ run_suites() {
 # Tests
 # ---------------------------------------------------------------------------
 
-# run_label <verb> <ctest label = category> [-R regex]
+# list_names <bin dir>: every name a test verb takes, one per line: each
+# suite and each SUITE:TEST, asked of the built suites themselves.
+list_names() {
+    local bin suite tests t
+    for bin in "$1/"*; do
+        [ -f "$bin" ] && [ -x "$bin" ] || continue
+        suite="$(basename "$bin")"
+        tests="$("$bin" -l)" || return 1
+        echo "$suite"
+        for t in $tests; do echo "$suite:$t"; done
+    done
+}
+
+# select_names <names, one per line> <NAME...>: fills SELECT.  A NAME is a
+# suite, SUITE:TEST or a test's own name, and may be a glob.  A NAME that
+# matches nothing prints the names that exist and returns 2.
+select_names() {
+    local all="$1" want line suite t hit
+    shift
+    SELECT=()
+    for want in "$@"; do
+        hit=0
+        while IFS= read -r line; do
+            suite="${line%%:*}"
+            t=""
+            case "$line" in *:*) t="${line#*:}" ;; esac
+            # shellcheck disable=SC2053
+            if [[ "$line" == $want ]] || { [ -n "$t" ] && [[ "$t" == $want ]]; }; then
+                hit=1
+                if [ -z "$t" ]; then
+                    SELECT[$suite]="*"
+                elif [ "${SELECT[$suite]:-}" != "*" ]; then
+                    case " ${SELECT[$suite]:-} " in
+                        *" $t "*) ;;
+                        *) SELECT[$suite]="${SELECT[$suite]:+${SELECT[$suite]} }$t" ;;
+                    esac
+                fi
+            fi
+        done <<< "$all"
+        if [ "$hit" -eq 0 ]; then
+            echo "no test named '$want'; the names are:" >&2
+            echo "$all" >&2
+            return 2
+        fi
+    done
+}
+
+# run_label <verb> <category> [--list | -R REGEX | NAME...]
+#
+# Only a run of the whole kind writes build/result/<verb>.result; a named run
+# (and -R) leaves the last one alone and prints its own summary line.
 run_label() {
-    local verb="$1" label="$2"
+    local verb="$1" label="$2" mode=whole
     shift 2
     SUITE_FILTER=""
-    case "${1:-}" in
-        "") ;;
-        -R) [ $# -eq 2 ] || { echo "$verb: -R takes one regex" >&2; return 2; }
-            SUITE_FILTER="$2" ;;
-        *)  echo "$verb: expected nothing or -R REGEX, got '$*'" >&2; return 2 ;;
-    esac
-    result_begin "$verb"
+    SELECT=()
+    if [ $# -gt 0 ]; then
+        case "$1" in
+            --list) [ $# -eq 1 ] || { echo "$verb: --list takes nothing else" >&2; return 2; }
+                mode=list ;;
+            -R) [ $# -eq 2 ] || { echo "$verb: -R takes one regex" >&2; return 2; }
+                SUITE_FILTER="$2"
+                mode=named ;;
+            -*|"") echo "$verb: unknown option '$1'" >&2; return 2 ;;
+            *)  mode=named ;;
+        esac
+    fi
+    if [ "$mode" = list ]; then
+        # The list alone on stdout.
+        build_debug_into "$BUILD_DIR_TEST" >&2 || return 1
+        list_names "$BUILD_DIR_TEST/tests/$label/bin"
+        return
+    fi
+    if [ "$mode" = whole ]; then
+        result_begin "$verb"
+    fi
     build_debug_into "$BUILD_DIR_TEST" || return 1
+    if [ "$mode" = named ]; then
+        R_VERB="named-$verb"
+        R_SUITES=()
+        R_ASSERT=0
+        R_FAILED=0
+        R_BAD=0
+        if [ -z "$SUITE_FILTER" ]; then
+            local all
+            all="$(list_names "$BUILD_DIR_TEST/tests/$label/bin")" || return 1
+            select_names "$all" "$@" || return
+        fi
+    fi
     # Evidence of an earlier run would be taken for this run's.
     if [ -d "$SCRIPT_DIR/build/_test/evidence" ]; then
         ( cd "$SCRIPT_DIR/build/_test" && rm -rf evidence )
@@ -489,7 +594,27 @@ run_label() {
     if [ -d "$BUILD_DIR_TEST/evidence" ]; then
         echo "Evidence of failed assertions: $BUILD_DIR_TEST/evidence"
     fi
+    if [ "$mode" = named ]; then
+        named_summary || rc=1
+    fi
     return "$rc"
+}
+
+# named_summary: the line of a named run; fails when no test ran.
+named_summary() {
+    local line label st rest f passed=0 failed=0 good bad
+    for line in ${R_SUITES[@]+"${R_SUITES[@]}"}; do
+        read -r _ label st rest <<< "$line"
+        f="$RESULT_DIR/$R_VERB.logs/${label//\//-}.log"
+        good="$(awk '/^  [A-Za-z0-9_]+ PASS \(/ { n++ } END { print n + 0 }' "$f")"
+        bad="$(awk '/^  [A-Za-z0-9_]+ FAIL$/ { n++ } END { print n + 0 }' "$f")"
+        # A suite that crashed or timed out names no failed test: count it.
+        [ "$bad" -gt 0 ] || [ "$st" = pass ] || bad=1
+        passed=$((passed + good))
+        failed=$((failed + bad))
+    done
+    echo "named run: $passed passed, $failed failed"
+    [ $((passed + failed)) -gt 0 ]
 }
 
 run_unit() { run_label test unit "$@"; }
@@ -740,6 +865,20 @@ package_failed() {
     fi
 }
 
+# relation_verdict <relation> <packages of this build, space separated>: a
+# pure function of the control text.  Prints "upward" (allows newer),
+# "same-build" (pins a package of this build) or "forbidden".
+relation_verdict() {
+    case "$1" in
+        *"(="*|*"(<<"*|*"(<="*) ;;
+        *) echo upward; return ;;
+    esac
+    case " $2 " in
+        *" ${1%% *} "*) echo same-build ;;
+        *) echo forbidden ;;
+    esac
+}
+
 # Every Depends, Pre-Depends, Recommends and Suggests of the built .debs
 # allows newer versions: no "(=", "(<<" or "(<=" -- except on a package this
 # same build produced (libptytest-dev on libptytest0), which is upgraded
@@ -747,7 +886,7 @@ package_failed() {
 # consumer inherits it.  See policies/packaging-and-release-model.md,
 # "Dependencies only ever look upward".
 check_depends_upward() {
-    local deb own="" rc=0 field rel pkg
+    local deb own="" rc=0 field rel
     for deb in "$PACKAGE_DIR"/*.deb; do
         [ -f "$deb" ] || continue
         own="$own $(dpkg-deb -f "$deb" Package)"
@@ -758,13 +897,9 @@ check_depends_upward() {
             # One relation per line: "name (op version)", alternatives split.
             while IFS= read -r rel; do
                 [ -n "$rel" ] || continue
-                case "$rel" in
-                    *"(="*|*"(<<"*|*"(<="*) ;;
-                    *) continue ;;
-                esac
-                pkg="${rel%% *}"
-                case " $own " in
-                    *" $pkg "*) echo "allowed, same build: $(basename "$deb") $field: $rel" ;;
+                case "$(relation_verdict "$rel" "$own")" in
+                    upward) ;;
+                    same-build) echo "allowed, same build: $(basename "$deb") $field: $rel" ;;
                     *) echo "FORBIDDEN: $(basename "$deb") $field: $rel" >&2; rc=1 ;;
                 esac
             done < <(dpkg-deb -f "$deb" "$field" | tr ',|' '\n\n' | sed 's/^ *//; s/ *$//')
@@ -774,11 +909,10 @@ check_depends_upward() {
         if grep -qx './shlibs' <<<"$members"; then
             shlibs="$(dpkg-deb -I "$deb" shlibs)" || return 1
             echo "shlibs of $(basename "$deb"): $shlibs"
-            case "$shlibs" in
-                *"(="*|*"(<<"*|*"(<="*)
-                    echo "FORBIDDEN: shlibs of $(basename "$deb") pins its consumers: $shlibs" >&2
-                    rc=1 ;;
-            esac
+            if [ "$(relation_verdict "$shlibs" "")" != upward ]; then
+                echo "FORBIDDEN: shlibs of $(basename "$deb") pins its consumers: $shlibs" >&2
+                rc=1
+            fi
         fi
     done
     return "$rc"
@@ -883,8 +1017,10 @@ all_non_code() {
     [ "$n" -gt 0 ]
 }
 
-# The gates, in order.  The cheap ones always run.
-CHEAP_GATES="licence private-names functional-coverage test-bins version tag-build-test timing-log test-base-check qa-levels-test"
+# The gates, in order.  "scripts" is one queued step of independent checks
+# (SCRIPT_ITEMS); it always runs.
+CHEAP_GATES="scripts"
+SCRIPT_ITEMS="licence private-names functional-coverage test-bins test-sleeps version tag-build-test timing-log test-base-check qa-levels-test"
 PACKAGE_GATES="package consumer package-output"
 
 # qa1_gates: reads the changed paths on stdin and prints the gates of QA 1,
@@ -904,6 +1040,69 @@ qa2_gates() {
     echo "unit pty functional valgrind coverage result-format"
 }
 
+# run_scripts: the items of SCRIPT_ITEMS through a queue of MANAGE_JOBS
+# workers, each a manage.sh of its own with its output in its own file,
+# appended whole under one lock when it ends.  Every item runs; each gets a
+# "NAME PASS" or "NAME FAIL" line.
+run_scripts() {
+    local dir="$BUILD_DIR/_scripts" item rc=0 passed=0 failed=0
+    mkdir -p "$dir"
+    : > "$dir/console.lock"
+    for item in $SCRIPT_ITEMS; do rm -f "$dir/$item.out" "$dir/$item.rc"; done
+    # shellcheck disable=SC2086,SC2016
+    printf '%s\n' $SCRIPT_ITEMS | xargs -P "${MANAGE_JOBS:-$(nproc)}" -I{} bash -c '
+        dir="$1" manage="$2" item="$3" code=0
+        "$manage" "$item" > "$dir/$item.out" 2>&1 || code=$?
+        echo "$code" > "$dir/$item.rc"
+        {
+            flock 9
+            echo "=== item $item"
+            cat "$dir/$item.out"
+            if [ "$code" -eq 0 ]; then echo "  $item PASS"; else echo "  $item FAIL"; fi
+        } 9>> "$dir/console.lock"
+    ' _ "$dir" "$SCRIPT_DIR/manage.sh" {} || rc=1
+    for item in $SCRIPT_ITEMS; do
+        if [ -s "$dir/$item.rc" ] && [ "$(cat "$dir/$item.rc")" = 0 ]; then
+            passed=$((passed + 1))
+        else
+            failed=$((failed + 1))
+            rc=1
+        fi
+    done
+    echo "scripts: $passed passed, $failed failed"
+    return "$rc"
+}
+
+# failed_tests <step> <log>: one line per failed test of a failed step:
+# step, suite, test, cause, log:line.
+failed_tests() {
+    awk -v step="$1" -v log_file="$2" '
+        function out(suite, test, why, line) {
+            printf "  %s | %s | %s | %s | %s:%d\n", step, suite, test, why, log_file, line
+            n++
+        }
+        function reset() { test = ""; cause = ""; at = 0 }
+        /^=== (suite|item) / { suite = $3; reset(); named = 0; last = ""; next }
+        /^  [A-Za-z0-9_]+\.\.\.$/ { reset(); test = $1; sub(/\.\.\.$/, "", test); next }
+        /^  \[(FAIL|FATAL)\] / || /(^|[ :])FAIL: / || /runtime error:|ERROR: [A-Za-z]*Sanitizer/ {
+            if (cause == "") { cause = $0; sub(/^ +/, "", cause); at = NR }
+        }
+        /^  [A-Za-z0-9_]+ FAIL$/ && $1 == test {
+            out(suite, test, cause == "" ? "see the log" : cause, at ? at : NR)
+            named = 1; reset(); next
+        }
+        /^  [a-z-]+ FAIL$/ && $1 == suite {
+            out("-", suite, cause == "" ? last : cause, at ? at : NR); reset(); next
+        }
+        /^suite [^ ]+: (fail|crash|timeout) / {
+            if (!named) out(suite, test == "" ? "-" : test, cause == "" ? $0 : cause, at ? at : NR)
+            reset(); next
+        }
+        NF { last = $0; lastnr = NR }
+        END { if (!n) out("-", "-", cause != "" ? cause : last, at ? at : lastnr) }
+    ' "$2"
+}
+
 # run_gates <gates>: each gate with its log, and a summary.
 run_gates() {
     mkdir -p "$BUILD_DIR"
@@ -913,45 +1112,51 @@ run_gates() {
     local gates="$1"
     local -A result
     local g rc failed=0 n=0 m
+    local -a bad=()
     m="$(wc -w <<< "$gates")"
     for g in $gates; do
         # policies/manage-sh-model.md: one "step N/M: NAME" line per step, M
         # being the steps this run does (skipped ones are not in $gates).
         n=$((n + 1))
         echo "step $n/$m: $g"
-        printf '%-15s ' "$g"
         rc=0
         # Each gate is a manage.sh process of its own.  Called as a function
         # under "|| rc=$?", a gate would run with errexit switched off (bash
         # ignores "set -e" inside anything whose status is tested), and a
         # failing step in its middle would be forgotten if a later one
-        # succeeded.  A separate process keeps "set -e" in force.
+        # succeeded.  A separate process keeps "set -e" in force.  The
+        # output goes to the console and the step's log alike (pipefail).
         case "$g" in
             package)        "$SCRIPT_DIR/manage.sh" package all ;;
             package-output) timeout 900 "$SCRIPT_DIR/tools/check-package-output.sh" ;;
             unit)           "$SCRIPT_DIR/manage.sh" test ;;
             *)              "$SCRIPT_DIR/manage.sh" "$g" ;;
-        esac > "$logdir/$g.log" 2>&1 || rc=$?
+        esac 2>&1 | tee "$logdir/$g.log" || rc=$?
         if [ "$rc" -eq 0 ]; then
             result[$g]=PASS
-            echo "PASS"
+            echo "$g PASS"
         else
             result[$g]="FAIL (exit $rc, see $logdir/$g.log)"
-            echo "FAIL -- last lines of $logdir/$g.log:"
-            tail -n 25 "$logdir/$g.log" | sed 's/^/    /'
+            echo "$g FAIL (exit $rc)"
+            bad+=("$g")
             failed=$((failed + 1))
         fi
     done
 
     echo
     echo "=== summary ==="
+    if [ "$failed" -ne 0 ]; then
+        echo "failed tests (step | suite | test | cause | log:line):"
+        for g in "${bad[@]}"; do failed_tests "$g" "$logdir/$g.log"; done
+    fi
     for g in $gates; do printf '%-15s %s\n' "$g" "${result[$g]}"; done
     local logs=() l
-    for l in unit pty coverage; do
-        [ -f "$logdir/$l.log" ] && logs+=("$logdir/$l.log")
+    for l in unit pty functional coverage; do
+        case " $gates " in *" $l "*) logs+=("$logdir/$l.log") ;; esac
     done
-    if [ "${#logs[@]}" -eq 0 ] || ! grep -h -E '^(Assertions run|Line coverage)' "${logs[@]}"; then
-        echo "  (no assertion counts or coverage figure found in the logs)"
+    if [ "${#logs[@]}" -gt 0 ]; then
+        awk '/^(Assertions run|Line coverage)/ { print; n++ }
+             END { if (!n) print "  (no assertion counts or coverage figure found in the logs)" }' "${logs[@]}"
     fi
     if [ "$failed" -ne 0 ]; then
         echo "$failed gate(s) failed."
@@ -1084,7 +1289,7 @@ cmd="${1:-help}"
 # starts (check runs its gates this way) are timed in turn.
 case "$cmd" in
     deps|test-base|build|debug|test|pty|functional|functional-coverage|coverage|valgrind|consumer|\
-    licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|result-format|check|check-deep|package)
+    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|result-format|check|check-deep|package)
         if [ -z "${MANAGE_INNER:-}" ]; then
             t_start="$(date +%s)"
             t_rc=0
@@ -1118,6 +1323,8 @@ case "$cmd" in
     coverage)  run_coverage ;;
     valgrind)  run_valgrind ;;
     consumer)  run_consumer ;;
+    scripts)   run_scripts ;;
+    test-sleeps) run_test_sleeps ;;
     licence) run_licence ;;
     private-names) run_private_names ;;
     test-bins) run_test_bins ;;

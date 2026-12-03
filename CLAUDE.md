@@ -28,15 +28,16 @@ human.
 ./manage.sh functional # functional tests: public API, real child, real PTY
 ./manage.sh functional-coverage # every exported function/macro has a row in docs/functional-coverage.md
 ./manage.sh result-format # (part of check-deep) self-test of the suite runner and the result file, then build/result/*.result and build/coverage/{unit,external}
-./manage.sh check      # QA 1: licence, private-names, test-bins, version, tag-build-test, timing-log, test-base-check, qa-levels-test, unit, pty, functional, package (+lintian), consumer, package-output; no valgrind/coverage; a docs-only diff skips the suites
+./manage.sh check      # QA 1: scripts (licence, private-names, functional-coverage, test-bins, test-sleeps, version, tag-build-test, timing-log, test-base-check, qa-levels-test, in a queue), unit, pty, functional, package (+lintian), consumer, package-output; no valgrind/coverage; a docs-only diff skips the suites
 ./manage.sh check-deep # QA 2: unit, pty, functional, valgrind, coverage, result-format (run by the checker agent, not per ticket)
-build/_test/tests/unit/bin/test_screen <substring>   # one test
+./manage.sh test test_screen:test_utf8               # one test
 ```
 
 `test`, `functional`, `pty`, `valgrind` and `coverage` run the built suites
 themselves (`run_suites` in `manage.sh`, no ctest) and write
-`build/result/<verb>.result` (policies/manage-sh-model.md); `test -R REGEX`
-selects suites. `coverage` leaves its instrumented trees and counters in
+`build/result/<verb>.result` (policies/manage-sh-model.md).  `test`, `pty` and
+`functional` take names (`SUITE`, `SUITE:TEST`, a test, globs; `--list` prints
+them; `-R REGEX` selects suites); a named run writes no result file. `coverage` leaves its instrumented trees and counters in
 `build/coverage/unit` and `build/coverage/external`. `tools/check-result.sh`
 holds the self-test.
 
@@ -78,4 +79,7 @@ Tests are declared one per line in `tests/CMakeLists.txt` as
 - **Every source file and script has the four-line header** (SPDX tag,
   copyright, `Created:` date, purpose); `./manage.sh licence` checks it.
 - Source, comments and documentation are in English.
+- A test that measures time calls `wait_for_quiet_machine()` first; no sleep in
+  test code outside `tests/common/test_helpers.h` (`./manage.sh test-sleeps`);
+  scratch files of the check scripts go under `build/_selftest/`.
 - C11, no external test framework, no dependencies beyond libc (+ libutil).

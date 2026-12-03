@@ -8,11 +8,16 @@ own and append the whole file to the console under one lock. The result
 file lists the suites in the serial order. Nothing needs the devboard.
 `MANAGE_JOBS=1` is the serial run.
 
+The `scripts` step of `check` runs its independent checks through a queue of
+the same width, each with its own output and scratch directory
+(`build/_selftest/`).  Timing tests wait for a quiet machine
+(`wait_for_quiet_machine()`), so the suite timeout is 600 s.
+
 ## Suites that need a real process or a shared resource
 
 | suite | real process | shared resource | verdict |
 |---|---|---|---|
-| unit/test_screen, unit/test_inspect | none (in-process emulator) | none | parallel |
+| unit/test_screen, unit/test_inspect, unit/test_quiet | none (in-process emulator) | none | parallel |
 | pty/test_session, pty/test_render | the `pty-fixture` helper, `cat`, `sh`, `sleep` on a private PTY | none | parallel |
 | pty/test_tiny_menu | the `tiny-menu` helper on a private PTY | none | parallel |
 | functional/test_api | the `pty-fixture` helper on a private PTY | none | parallel |

@@ -114,8 +114,9 @@ check_files() {
 
 self_test() {
     local tmp
-    tmp="$(mktemp -d "/tmp/check-result-$$-XXXXXX")"
-    case "$tmp" in /tmp/check-result-*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
+    mkdir -p "$ROOT/build/_selftest"
+    tmp="$(mktemp -d "$ROOT/build/_selftest/check-result-$$-XXXXXX")"
+    case "$tmp" in "$ROOT/build/_selftest/check-result-"*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
     # shellcheck disable=SC2064
     trap "cleanup_tmp '$tmp'" EXIT
 
@@ -234,23 +235,19 @@ EOF
       run_suites "" "$tmp/pbuild" unit ) > "$tmp/run.out" 2>&1 || true
     grep -q '^suites: 1$' "$res" || fail "runner: -R did not select one suite"
 
-    # The queue runs suites at the same time: each of two suites waits for
-    # the other's marker, which a serial run can never give (a timeout).
-    # MANAGE_JOBS=1 is the proof the check can fail: the same pair then times out.
+    # The queue runs suites at the same time: two suites meet on a FIFO (each
+    # open blocks until the other side opens), which a serial run can never
+    # give (a timeout).  MANAGE_JOBS=1 is the proof the check can fail.
     local par="$tmp/qbuild/tests/unit/bin"
     mkdir -p "$par"
-    local side other
+    mkfifo "$tmp/meet"
+    local side redirect
     for side in q_a q_b; do
-        other=q_b
-        [ "$side" = q_b ] && other=q_a
+        redirect=">"
+        [ "$side" = q_b ] && redirect="<"
         cat > "$par/$side" <<EOS
 #!/bin/sh
-touch "$tmp/$side.up"
-n=0
-while [ ! -f "$tmp/$other.up" ]; do
-    n=\$((n + 1)); [ \$n -lt 150 ] || exit 3
-    sleep 0.02
-done
+: $redirect "$tmp/meet"
 printf '=== output of $side\\nAssertions run:   1\\nAssertions failed:0\\n'
 EOS
     done
@@ -259,17 +256,60 @@ EOS
     ( source "$ROOT/manage.sh"
       result_begin test
       SUITE_FILTER=""
+      SUITE_TIMEOUT=60
       MANAGE_JOBS=2 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
     [ "$rc" -eq 0 ] || fail "queue: two suites that need each other did not run at once ($(tail -n 3 "$tmp/run.out"))"
     grep -q '^suites: 2$' "$res" && grep -q '^suite: q_a pass 1 0 ' "$res" && grep -q '^suite: q_b pass 1 0 ' "$res" \
         || fail "queue: the result file does not list both suites in order"
-    rm -f "$tmp/q_a.up" "$tmp/q_b.up"
     rc=0
     ( source "$ROOT/manage.sh"
       result_begin test
       SUITE_FILTER=""
       MANAGE_JOBS=1 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
     [ "$rc" -ne 0 ] || fail "queue: one worker ran two suites that need each other (the check cannot fail)"
+
+    # NAME arguments: a fake kind with two suites of two tests each.
+    local nbin="$tmp/nbuild/tests/unit/bin" s
+    mkdir -p "$nbin"
+    for s in n_one n_two; do
+        cat > "$nbin/$s" <<'EOS'
+#!/bin/sh
+if [ "$1" = -l ]; then printf 'test_a\ntest_b\n'; exit 0; fi
+if [ "$1" = -x ]; then shift; else set -- test_a test_b; fi
+for t in "$@"; do echo "  $t PASS (1 checks)"; done
+printf 'Assertions run:   %d\nAssertions failed:0\n' $#
+EOS
+    done
+    chmod +x "$nbin"/n_*
+    cp "$tmp/good.result" "$res"
+    # named <NAME...>: run_label on the fake tree, without a build.
+    named() {
+        ( source "$ROOT/manage.sh"
+          build_debug_into() { :; }
+          BUILD_DIR_TEST="$tmp/nbuild"
+          run_label test unit "$@" ) > "$tmp/run.out" 2> "$tmp/usage.err"
+    }
+    expect_named() {  # expect_named <passed> <NAME...>
+        local want="$1" got=0
+        shift
+        named "$@" || got=$?
+        [ "$got" -eq 0 ] && grep -qx "named run: $want passed, 0 failed" "$tmp/run.out" \
+            || fail "named run '$*': exit $got, $(tail -n 2 "$tmp/run.out")"
+    }
+    expect_named 2 n_one
+    expect_named 1 n_two:test_b
+    expect_named 2 test_a
+    expect_named 4 'n_*'
+    expect_named 2 '*:test_b'
+    expect_named 3 n_one n_two:test_a
+    named --list || fail "--list failed"
+    [ "$(tr '\n' ' ' < "$tmp/run.out")" = "n_one n_one:test_a n_one:test_b n_two n_two:test_a n_two:test_b " ] \
+        || fail "--list printed: $(tr '\n' ' ' < "$tmp/run.out")"
+    rc=0
+    named n_one no_such || rc=$?
+    [ "$rc" -eq 2 ] || fail "unknown name exits $rc, not 2"
+    grep -qx 'n_two:test_b' "$tmp/usage.err" || fail "unknown name: the names are not listed"
+    cmp -s "$res" "$tmp/good.result" || fail "a named run changed the result file"
 
     # No suite at all (a build that produced nothing): error, never pass.
     rc=0
@@ -298,10 +338,10 @@ EOS
 
 cleanup_tmp() {
     local d="$1"
-    case "$d" in /tmp/check-result-*) ;; *) return 0 ;; esac
-    ( cd "$d" && rm -rf build pbuild qbuild result )
+    case "$d" in "$ROOT/build/_selftest/check-result-"*) ;; *) return 0 ;; esac
+    ( cd "$d" && rm -rf build pbuild qbuild nbuild result )
     rm -f "$d/good.result" "$d/bad.result" "$d/missing.result" "$d/run.out" \
-          "$d/usage.err" "$d/marker" "$d/validate.err" "$d/q_a.up" "$d/q_b.up"
+          "$d/usage.err" "$d/marker" "$d/validate.err" "$d/meet"
     rmdir "$d"
 }
 

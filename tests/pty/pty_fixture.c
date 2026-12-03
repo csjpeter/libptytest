@@ -209,6 +209,7 @@ static int mode_spew(void) {
     alarm(60);
     static const char line[] = "spew-spew-spew-spew-spew-spew-spew\r\n";
     for (;;) out(line);
+    return 0;   /* not reached */
 }
 
 /* The grandchild must survive the exit of the session leader (SIGHUP). */

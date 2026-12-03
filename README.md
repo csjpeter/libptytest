@@ -133,7 +133,7 @@ cmake/          package config, pkg-config template, .deb build metadata
 
 ```sh
 ./manage.sh deps        # build and test dependencies (root); includes test-base
-./manage.sh test        # unit tests, ASAN + UBSan
+./manage.sh test        # unit tests, ASAN + UBSan; test/pty/functional take NAMEs (SUITE, SUITE:TEST, glob), --list
 ./manage.sh pty         # PTY tests, ASAN + UBSan
 ./manage.sh valgrind    # every unit suite under Valgrind, Release build
 ./manage.sh coverage    # src/ line coverage: unit alone >= 80%, pty tests >= 80%, all >= 90%

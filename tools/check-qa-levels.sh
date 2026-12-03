@@ -14,8 +14,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-tmp="$(mktemp -d "/tmp/check-qa-levels-$$-XXXXXX")"
-case "$tmp" in /tmp/check-qa-levels-*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
+mkdir -p "$ROOT/build/_selftest"
+tmp="$(mktemp -d "$ROOT/build/_selftest/check-qa-levels-$$-XXXXXX")"
+case "$tmp" in "$ROOT/build/_selftest/check-qa-levels-"*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
 cleanup() {
     [ -n "$tmp" ] && [ -d "$tmp" ] && ( cd "$tmp" && rm -rf repo ) || true
     rm -f "$tmp/notice" "$tmp/err" "$tmp/out"
@@ -41,13 +42,18 @@ gates_for() {
 
 # 1. A code change: all of QA 1, and nothing of QA 2.
 g="$(gates_for src/pty_screen.c README.md)"
-for s in unit pty functional package consumer package-output licence; do
+for s in unit pty functional package consumer package-output scripts; do
     has "$g" "$s" || fail "code diff: check lacks $s"
 done
 for s in valgrind coverage result-format; do
     ! has "$g" "$s" || fail "code diff: check runs $s"
 done
 [ ! -s "$tmp/notice" ] || fail "code diff: a skip notice was printed"
+
+for s in licence private-names functional-coverage test-bins test-sleeps version \
+         tag-build-test timing-log test-base-check qa-levels-test; do
+    has "$SCRIPT_ITEMS" "$s" || fail "the scripts step lacks $s"
+done
 
 # 2. A test file is code.
 g="$(gates_for tests/unit/test_screen.c)"
@@ -59,7 +65,7 @@ g="$(gates_for README.md docs/functional-coverage.md man/man3/pty_open.3 LICENSE
 for s in unit pty functional; do
     ! has "$g" "$s" || fail "docs diff: check runs $s"
 done
-for s in licence private-names package; do
+for s in scripts package; do
     has "$g" "$s" || fail "docs diff: check lacks $s"
 done
 for s in valgrind coverage; do
@@ -116,6 +122,38 @@ check_steps "check-deep" "$(qa2_gates)"
 [ "$(wc -w <<< "$docs_gates")" -lt "$(wc -w <<< "$code_gates")" ] || fail "skipped steps are counted in M"
 check_steps "single step" "unit"
 grep -qx 'step 1/1: unit' "$tmp/out" || fail "single step: no 'step 1/1: unit' line"
+# 6c. A failed step shows its output, and the summary starts with every
+# failed test: step, suite, test, cause, log line.
+cat > "$stub/manage.sh" <<'STUB'
+#!/bin/sh
+printf '=== suite s_one\n  test_a...\n  test_a PASS (1 checks)\n  test_b...\n'
+printf '  [FAIL] t.c:7: got 2\n  test_b FAIL\nsuite s_one: fail (exit 1)\n'
+printf '=== suite s_two\n  test_c...\nsuite s_two: crash (exit 139)\n'
+exit 1
+STUB
+if run_gates "unit" > "$tmp/out" 2> "$tmp/err"; then fail "a failing step passed"; fi
+for want in 'test_a PASS (1 checks)' 'unit | s_one | test_b | [FAIL] t.c:7: got 2 |' \
+            'unit | s_two | test_c | suite s_two: crash (exit 139) |'; do
+    grep -qF "$want" "$tmp/out" || fail "failed list: no '$want' in the output"
+done
+
+# 6d. The scripts queue runs every item and names each outcome.
+cat > "$stub/manage.sh" <<'STUB'
+#!/bin/sh
+[ "$1" != version ] || { echo "check-version: FAIL: planted"; exit 1; }
+STUB
+if run_scripts > "$tmp/out" 2> "$tmp/err"; then fail "scripts passed with a failed item"; fi
+for s in $SCRIPT_ITEMS; do
+    grep -qE "^  $s (PASS|FAIL)$" "$tmp/out" || fail "scripts: no outcome line for $s"
+done
+grep -qx '  version FAIL' "$tmp/out" || fail "scripts: the failed item is not FAIL"
+failed_tests scripts "$tmp/out" > "$tmp/err"
+grep -qF 'scripts | - | version | check-version: FAIL: planted |' "$tmp/err" \
+    || fail "scripts: failed list is '$(cat "$tmp/err")'"
+for s in $SCRIPT_ITEMS; do rm -f "$stub/build/_scripts/$s.out" "$stub/build/_scripts/$s.rc"; done
+rm -f "$stub/build/_scripts/console.lock"
+rmdir "$stub/build/_scripts"
+
 SCRIPT_DIR="$real_script_dir"
 BUILD_DIR="$real_build_dir"
 rm -f "$stub/manage.sh" "$stub/tools/check-package-output.sh"

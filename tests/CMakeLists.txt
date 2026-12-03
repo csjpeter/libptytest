@@ -71,6 +71,9 @@ endfunction()
 
 # --- unit: the emulator and the inspection API, in-process, no child ------
 # Linked statically: the emulator tests reach the internal interface.
+# test_quiet: the test kit's own wait for a quiet machine.
+project_test(unit test_quiet   SOURCES unit/test_quiet.c)
+target_include_directories(unit_test_quiet PRIVATE "${CMAKE_SOURCE_DIR}/include")
 project_test(unit test_screen  SOURCES unit/test_screen.c  LIBS ptytest_static)
 project_test(unit test_inspect SOURCES unit/test_inspect.c LIBS ptytest_static)
 target_include_directories(unit_test_screen  PRIVATE "${CMAKE_SOURCE_DIR}/src")

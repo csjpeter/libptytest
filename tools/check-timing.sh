@@ -14,8 +14,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANAGE="$ROOT/manage.sh"
 
-tmp="$(mktemp -d "/tmp/check-timing-$$-XXXXXX")"
-case "$tmp" in /tmp/check-timing-*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
+mkdir -p "$ROOT/build/_selftest"
+tmp="$(mktemp -d "$ROOT/build/_selftest/check-timing-$$-XXXXXX")"
+case "$tmp" in "$ROOT/build/_selftest/check-timing-"*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
 trap 'rm -f "$tmp/timing.log" "$tmp/timing.posted" "$tmp/count" "$tmp/issue-cli" "$tmp/args" "$tmp/out"; rmdir "$tmp"' EXIT
 
 export MANAGE_TIMING_LOG="$tmp/timing.log"

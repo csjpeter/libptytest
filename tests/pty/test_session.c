@@ -385,6 +385,7 @@ static long mono_ms(void) {
 }
 
 static void test_query_flood_does_not_overrun_deadline(void) {
+    wait_for_quiet_machine("test_query_flood_does_not_overrun_deadline");
     /* A child that never reads its input and prints terminal queries: the
      * answers fill its input queue and must then be dropped, not waited for. */
     const char *argv[] = { PTY_FIXTURE, "queries", "40000", NULL };
@@ -415,6 +416,7 @@ static PtySession *start_spewing(const char *mode) {
 }
 
 static void test_endless_output_resize_returns(void) {
+    wait_for_quiet_machine("test_endless_output_resize_returns");
     PtySession *s = start_spewing("spew");
     long t0 = mono_ms();
     ASSERT(pty_drain(s) >= 0, "drain returns");
@@ -432,6 +434,7 @@ static void test_endless_output_resize_returns(void) {
 }
 
 static void test_endless_output_close_with_grace_returns(void) {
+    wait_for_quiet_machine("test_endless_output_close_with_grace_returns");
     PtySession *s = start_spewing("spew");
     pty_set_close_grace(s, 500);
     long t0 = mono_ms();
@@ -442,6 +445,7 @@ static void test_endless_output_close_with_grace_returns(void) {
 }
 
 static void test_endless_output_after_child_exit_returns(void) {
+    wait_for_quiet_machine("test_endless_output_after_child_exit_returns");
     PtySession *s = start_spewing("spew-orphan");
     long t0 = mono_ms();
     ASSERT(pty_wait_exit(s, 3000) == 0, "the direct child's status is reported");
@@ -480,6 +484,7 @@ static void linger_path(char *buf, size_t size, const char *tag) {
  * The test does not wait on it: pty_close() returns when the child exits
  * (or the 3000 ms ceiling passes), and only then the file is looked at. */
 static void test_close_grace_lets_child_finish(void) {
+    wait_for_quiet_machine("test_close_grace_lets_child_finish");
     char path[512];
     linger_path(path, sizeof(path), "grace");
     unlink(path);

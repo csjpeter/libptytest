@@ -138,6 +138,8 @@ check() {
     return "$problems"
 }
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 # A correct tree in $tmp, and mutations of it that the check must find.
 good_header() {
     printf '# SPDX-License-Identifier: %s\n# Copyright (c) 2026 Peter Csaszar (Császár Péter)\n# Created: 2026-10-03\n# A file of the self-test.\n' "$TAG"
@@ -149,9 +151,10 @@ good_cmake() {
 }
 
 self_test() {
-    tmp="$(mktemp -d "/tmp/check-licence-$$-XXXXXX")"
-    case "$tmp" in /tmp/check-licence-*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
-    trap 'rm -f "$tmp/LICENSE" "$tmp/CMakeLists.txt" "$tmp/README.md" "$tmp/a.sh"; rm -rf "$tmp/.git"; rmdir "$tmp"' EXIT
+    mkdir -p "$ROOT/build/_selftest"
+    tmp="$(mktemp -d "$ROOT/build/_selftest/check-licence-$$-XXXXXX")"
+    case "$tmp" in "$ROOT/build/_selftest/check-licence-"*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
+    trap 'rm -f "$tmp/LICENSE" "$tmp/CMakeLists.txt" "$tmp/README.md" "$tmp/a.sh"; ( cd "$tmp" && rm -rf .git ); rmdir "$tmp"' EXIT
 
     git -C "$tmp" init -q
     printf 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n' > "$tmp/LICENSE"
@@ -213,7 +216,6 @@ if [ "${1:-}" = "--self-test" ]; then
     exit $?
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 rc=0
 check "${1:-$ROOT}" || rc=$?
 if [ "$rc" -eq 0 ]; then
