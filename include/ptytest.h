@@ -248,6 +248,8 @@ PTYTEST_API int pty_wait_exit(PtySession *s, int timeout_ms);
 
 /**
  * @brief Reads and processes any pending PTY output (non-blocking).
+ * A child that keeps writing does not hold the call: it returns after about
+ * 100 ms of continuous output, and the rest stays for the next read.
  * @return Number of bytes read, or 0 if nothing was available.
  */
 PTYTEST_API int pty_drain(PtySession *s);

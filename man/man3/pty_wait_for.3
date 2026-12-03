@@ -47,6 +47,13 @@ has to be complete before a full-screen comparison.
 .PP
 .BR pty_drain ()
 processes whatever output is pending, without waiting for more.
+A child that keeps writing does not hold the call: it returns after about
+100 milliseconds of continuous output, and the rest is left for the next
+read.
+The same ceiling applies where other calls process pending output
+.RB ( pty_resize (3),
+.BR pty_close (3),
+and a wait after the child exited or hung up).
 .SH RETURN VALUE
 .BR pty_wait_for ()
 and

@@ -401,6 +401,54 @@ static void test_query_flood_does_not_overrun_deadline(void) {
     pty_close(s);
 }
 
+/* A child that never stops writing: every call returns within its bound.  The
+ * limits are generous ceilings; the suite alarm turns a real hang into a
+ * failure. */
+static PtySession *start_spewing(const char *mode) {
+    const char *argv[] = { PTY_FIXTURE, mode, NULL };
+    PtySession *s = start(80, 24, argv);
+    if (pty_wait_for(s, "spew-spew", 5000) != 0) {
+        printf("  [FATAL] the %s fixture printed nothing\n", mode);
+        exit(EXIT_FAILURE);
+    }
+    return s;
+}
+
+static void test_endless_output_resize_returns(void) {
+    PtySession *s = start_spewing("spew");
+    long t0 = mono_ms();
+    ASSERT(pty_drain(s) >= 0, "drain returns");
+    ASSERT(mono_ms() - t0 < 2000, "drain is bounded while output flows");
+    t0 = mono_ms();
+    ASSERT(pty_resize(s, 100, 30) == 0, "resize succeeds");
+    ASSERT(mono_ms() - t0 < 2000, "resize is bounded while output flows");
+    t0 = mono_ms();
+    ASSERT(pty_wait_for(s, "NEVER-SHOWN", 500) == -1, "wait times out");
+    ASSERT(mono_ms() - t0 < 2500, "wait_for keeps its deadline");
+    t0 = mono_ms();
+    ASSERT(pty_wait_exit(s, 500) == -1, "wait_exit times out");
+    ASSERT(mono_ms() - t0 < 2500, "wait_exit keeps its deadline");
+    pty_close(s);
+}
+
+static void test_endless_output_close_with_grace_returns(void) {
+    PtySession *s = start_spewing("spew");
+    pty_set_close_grace(s, 500);
+    long t0 = mono_ms();
+    pty_close(s);
+    long took = mono_ms() - t0;
+    ASSERT(took >= 500, "the grace period is given");
+    ASSERT(took < 3000, "close is bounded by its grace while output flows");
+}
+
+static void test_endless_output_after_child_exit_returns(void) {
+    PtySession *s = start_spewing("spew-orphan");
+    long t0 = mono_ms();
+    ASSERT(pty_wait_exit(s, 3000) == 0, "the direct child's status is reported");
+    ASSERT(mono_ms() - t0 < 3000, "wait_exit returns while a grandchild writes");
+    pty_close(s);
+}
+
 static void test_settle(void) {
     const char *argv[] = { "cat", NULL };
     PtySession *s = start(40, 5, argv);
@@ -506,6 +554,9 @@ int main(int argc, char **argv) {
         TEST_CASE(test_chatty_child_does_not_deadlock),
         TEST_CASE(test_large_input_does_not_deadlock),
         TEST_CASE(test_query_flood_does_not_overrun_deadline),
+        TEST_CASE(test_endless_output_resize_returns),
+        TEST_CASE(test_endless_output_close_with_grace_returns),
+        TEST_CASE(test_endless_output_after_child_exit_returns),
         TEST_CASE(test_settle),
         TEST_CASE(test_wait_for_child_gone),
         TEST_CASE(test_close_grace_lets_child_finish),
