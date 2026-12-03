@@ -92,6 +92,18 @@ else
     esac
 fi
 
+# The series (the SONAME and the package names): major.minor while the major
+# is 0, else the major; the third and fourth numbers never change it.
+cat > "$tmp/series.cmake" <<PROBE
+include("$MODULE")
+ptytest_series(s "\${VER}")
+message("\${s}")
+PROBE
+for pair in 0.1.7:0.1 0.1.8.99:0.1 0.2.0:0.2 0.10.3:0.10 1.0.0:1 1.4.2:1 12.1.0:12; do
+    got="$(cmake -DVER="${pair%%:*}" -P "$tmp/series.cmake" 2>&1)"
+    [ "$got" = "${pair#*:}" ] || fail "series of ${pair%%:*}: got '$got', expected '${pair#*:}'"
+done
+
 if [ "$fails" -ne 0 ]; then
     echo "check-version: $fails failure(s)" >&2
     exit 1

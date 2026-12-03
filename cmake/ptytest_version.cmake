@@ -42,3 +42,17 @@ function(ptytest_derive_version _out _version _srcdir)
     endif()
     set(${_out} "${_result}" PARENT_SCOPE)
 endfunction()
+
+# ptytest_series(<out> <project-version>)
+#
+# The series of a version: MAJOR.MINOR while the major is 0 (the second
+# number carries a break there), else MAJOR.  It is the SONAME and part of the
+# package names; the third and fourth numbers never change it.
+function(ptytest_series _out _version)
+    if(_version MATCHES "^0\\.([0-9]+)")
+        set(${_out} "0.${CMAKE_MATCH_1}" PARENT_SCOPE)
+    else()
+        string(REGEX MATCH "^[0-9]+" _major "${_version}")
+        set(${_out} "${_major}" PARENT_SCOPE)
+    endif()
+endfunction()

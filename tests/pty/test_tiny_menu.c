@@ -7,7 +7,7 @@
  * @brief Example PTY test, written as a consuming project would write one:
  *        it drives examples/tiny_menu.c.
  *
- *   cc -o test_tiny_menu test_tiny_menu.c $(pkg-config --cflags --libs libptytest)
+ *   cc -o test_tiny_menu test_tiny_menu.c $(pkg-config --cflags --libs ptytest-0.1)
  *   ./test_tiny_menu ./tiny-menu
  *
  * Built by this project's tests/CMakeLists.txt, it knows where the menu is
