@@ -69,8 +69,11 @@ check() {
 
 self_test() {
     local work
-    work="$(mktemp -d "/tmp/ptytest-fcov-$$-XXXXXX")"
-    case "$work" in /tmp/ptytest-fcov-*) ;; *) echo "ERROR: unsafe path" >&2; exit 1 ;; esac
+    local base
+    base="$(cd "$(dirname "$SELF")/.." && pwd)/build/_selftest"
+    mkdir -p "$base"
+    work="$(mktemp -d "$base/fcov-$$-XXXXXX")"
+    case "$work" in "$base/fcov-"*) ;; *) echo "ERROR: unsafe path" >&2; exit 1 ;; esac
     mkdir -p "$work/include" "$work/docs" "$work/tests"
     printf 'PTYTEST_API int pty_alpha(void);\nPTYTEST_API void pty_beta(int x);\n' > "$work/include/ptytest.h"
     printf '#define ASSERT_GAMMA(s) do {} while (0)\n' > "$work/include/pty_assert.h"

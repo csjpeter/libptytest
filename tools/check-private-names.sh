@@ -16,6 +16,7 @@ set -euo pipefail
 PART_A="csaszar"
 PART_B="[.]email"
 PATTERN="${PART_A}${PART_B}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # check <dir>: prints the offending lines, returns their count.
 check() {
@@ -32,9 +33,10 @@ check() {
 }
 
 self_test() {
-    tmp="$(mktemp -d "/tmp/check-private-names-$$-XXXXXX")"
-    case "$tmp" in /tmp/check-private-names-*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
-    trap 'rm -f "$tmp/a.txt"; rm -rf "$tmp/.git"; rmdir "$tmp"' EXIT
+    mkdir -p "$ROOT/build/_selftest"
+    tmp="$(mktemp -d "$ROOT/build/_selftest/check-private-names-$$-XXXXXX")"
+    case "$tmp" in "$ROOT/build/_selftest/check-private-names-"*) ;; *) echo "ERROR: unsafe path: '$tmp'" >&2; exit 1 ;; esac
+    trap 'rm -f "$tmp/a.txt"; ( cd "$tmp" && rm -rf .git ); rmdir "$tmp"' EXIT
     git -C "$tmp" init -q
     printf 'contact: user@example.org\nCsaszar (Császár Péter)\n' > "$tmp/a.txt"
     git -C "$tmp" add -A
@@ -59,7 +61,6 @@ if [ "${1:-}" = "--self-test" ]; then
     exit $?
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [ "${1:-}" = "--history" ]; then
     dir="${2:-$ROOT}"

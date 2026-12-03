@@ -15,7 +15,8 @@
 #      allowed, and the library's shlibs asks for a minimum version;
 #   4. a build that fails does the same.
 #
-# The copy lives in build/_pkgtest/ and is removed afterwards.
+# Only scenario 1 builds (a real "package deb" of a copy); 2 to 4 run
+# do_package with the build and cpack replaced.  The copy lives in build/_pkgtest/ and is removed afterwards.
 # See policies/packaging-and-release-model.md, "Where the output goes".
 set -euo pipefail
 
@@ -103,57 +104,79 @@ else
     fi
 fi
 
-# 2. lintian fails: without the overrides the XB- fields are warnings
-: > "$COPY/debian/lintian-overrides"
-rc=$(run_package lintian)
-if [ "$rc" -eq 0 ]; then
-    fail "package deb exited 0 although lintian must fail"
-    show_log lintian
-elif ! grep -q 'package: lintian failed' "$LOGS/lintian.log"; then
-    fail "exit $rc, but not because of lintian"
-    show_log lintian
-fi
-if [ -n "$(listing)" ]; then
-    fail "build/packages/ not empty after the lintian failure: $(listing | tr '\n' ' ')"
-fi
-( cd "$ROOT" && cat debian/lintian-overrides ) > "$COPY/debian/lintian-overrides"
+# The rules read control text: a table covers them (relation_verdict).
+export MANAGE_SOURCE_ONLY=1
+# shellcheck disable=SC1091
+source "$ROOT/manage.sh"
+set -e
+table() {  # table <expected> <relation>
+    local got
+    got="$(relation_verdict "$2" "libptytest0 libptytest-dev")"
+    [ "$got" = "$1" ] || fail "relation '$2': $got, expected $1"
+}
+table upward "libc6"
+table upward "libc6 (>= 2.34)"
+table upward "libc6 (>> 2.34)"
+table forbidden "libc6 (= 2.41)"
+table forbidden "libc6 (<< 3)"
+table forbidden "libc6 (<= 2.41)"
+table same-build "libptytest0 (= 0.1.0)"
+table forbidden "libptytest (= 0.1.0)"
+echo "  relation table done"
 
+# The failure scenarios: do_package with the build and cpack replaced, and
+# the real lintian and dependency check on a small hand-made package.
+FAKE="$ROOT/build/_pkgtest/fake"
+PACKAGE_DIR="$COPY/build/packages"
+SCRIPT_DIR="$COPY"
+BUILD_DIR="$COPY/build"
+
+# fake_deb <depends>: a minimal package at $FAKE/fake.deb.
+fake_deb() {
+    mkdir -p "$FAKE/tree/DEBIAN"
+    printf 'Package: libfake\nVersion: 1\nArchitecture: all\nMaintainer: t <t@example.org>\nDepends: %s\nDescription: fake\n' \
+        "$1" > "$FAKE/tree/DEBIAN/control"
+    chmod 755 "$FAKE/tree" "$FAKE/tree/DEBIAN"
+    dpkg-deb --root-owner-group --build "$FAKE/tree" "$FAKE/fake.deb"
+}
+
+# scenario <name> <expected message> <build status> <lintian: real|pass>
+scenario() {
+    local name="$1" want="$2" built="$3" lint="$4" rc=0
+    mkdir -p "$PACKAGE_DIR"
+    touch "$PACKAGE_DIR/stale.deb"
+    ( build_release() { return "$built"; }
+      cpack() { cp "$FAKE/fake.deb" "$PACKAGE_DIR/"; }
+      if [ "$lint" = pass ]; then run_lintian() { :; }; fi
+      do_package deb ) > "$LOGS/$name.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        fail "$name: do_package exited 0"
+        show_log "$name"
+    elif ! grep -q "$want" "$LOGS/$name.log"; then
+        fail "$name: exit $rc, but no '$want'"
+        show_log "$name"
+    else
+        echo "  scenario $name done"
+    fi
+    if [ -n "$(listing)" ]; then
+        fail "$name: build/packages/ not empty: $(listing | tr '\n' ' ')"
+    fi
+}
+
+# 2. lintian fails: the hand-made package has no changelog or copyright.
+fake_deb "libc6"
+scenario lintian 'package: lintian failed' 0 real
 # 3. an exact dependency on another repository's package is refused
-cp "$COPY/CMakeLists.txt" "$LOGS/CMakeLists.txt.orig"
-printf '\nset(CPACK_DEBIAN_RUNTIME_PACKAGE_DEPENDS "libc6 (= 2.41)")\n' >> "$COPY/CMakeLists.txt"
-sed -i 's/^include(CPack)$//' "$COPY/CMakeLists.txt"
-printf 'include(CPack)\n' >> "$COPY/CMakeLists.txt"
-rc=$(run_package depends)
-if [ "$rc" -eq 0 ]; then
-    fail "package deb exited 0 with an exact dependency on libc6"
-    show_log depends
-elif ! grep -q 'FORBIDDEN: libptytest0_.* Depends: libc6 (= 2.41)' "$LOGS/depends.log" ||
-     ! grep -q 'package: the dependency check failed' "$LOGS/depends.log"; then
-    fail "exit $rc, but not because of the dependency check"
-    show_log depends
-fi
-if [ -n "$(listing)" ]; then
-    fail "build/packages/ not empty after the dependency failure: $(listing | tr '\n' ' ')"
-fi
-cp "$LOGS/CMakeLists.txt.orig" "$COPY/CMakeLists.txt"
-
+fake_deb "libc6 (= 2.41)"
+scenario depends 'package: the dependency check failed' 0 pass
+grep -q 'FORBIDDEN: fake.deb Depends: libc6 (= 2.41)' "$LOGS/depends.log" \
+    || fail "depends: the forbidden relation is not named"
 # 4. the build fails
-printf '\n#error deliberately broken by check-package-output.sh\n' >> "$COPY/src/pty_screen.c"
-rc=$(run_package build)
-if [ "$rc" -eq 0 ]; then
-    fail "package deb exited 0 although the build must fail"
-    show_log build
-elif ! grep -q 'package: the build failed' "$LOGS/build.log"; then
-    fail "exit $rc, but not because of the build"
-    show_log build
-fi
-if [ -n "$(listing)" ]; then
-    fail "build/packages/ not empty after the build failure: $(listing | tr '\n' ' ')"
-fi
+scenario build 'package: the build failed' 1 real
 
 if [ "$FAILS" -ne 0 ]; then
     echo "$FAILS check(s) failed; the copy is kept in $ROOT/build/_pkgtest for inspection"
     exit 1
 fi
 remove_copy
-echo "package output rule: 4 scenarios passed"
+echo "package output rule: 4 scenarios and the relation table passed"

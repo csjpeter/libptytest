@@ -73,6 +73,82 @@ static inline int test_wait_cond(int (*cond)(void *ctx), void *ctx, int timeout_
     }
 }
 
+/* --- timing sections -------------------------------------------------------
+ *
+ * A test that measures time, or lives within a time budget, calls
+ * wait_for_quiet_machine() first (policies/testing-model.md, "Timing tests
+ * wait for the machine, they never widen the limit"). */
+
+/** The machine is quiet while its 1-minute load is below this per processor. */
+#define TEST_QUIET_LOAD_PER_CPU 1.5
+/** Ceiling of the wait; manage.sh's suite timeout is larger. */
+#define TEST_QUIET_BOUND_MS (300L * 1000L)
+
+/** Reads the load; the parameter that makes the wait testable. */
+typedef double (*TestLoadFn)(void *ctx);
+
+/**
+ * @brief Waits until @p read_load gives less than @p wanted.
+ *
+ * Nothing is printed when it does at once.  Otherwise one line goes to
+ * @p log when the wait starts and one when it ends.
+ *
+ * @return 0 when quiet, -1 when @p bound_ms passed first.
+ */
+static inline int test_wait_quiet(const char *section, TestLoadFn read_load,
+                                  void *ctx, double wanted, long bound_ms,
+                                  int poll_ms, FILE *log) {
+    double load = read_load(ctx);
+    if (load < wanted) return 0;
+    long start = test_now_ms();
+    fprintf(log, "  waiting for a quiet machine before %s: load %.2f, wanted below %.2f\n",
+            section, load, wanted);
+    fflush(log);
+    do {
+        if (test_now_ms() - start >= bound_ms) {
+            fprintf(log, "  machine overloaded: load %.2f, wanted below %.2f\n", load, wanted);
+            return -1;
+        }
+        poll(NULL, 0, poll_ms);
+        load = read_load(ctx);
+    } while (load >= wanted);
+    fprintf(log, "  quiet after %ld s: load %.2f, going on\n",
+            (test_now_ms() - start) / 1000, load);
+    return 0;
+}
+
+static inline double test_system_load(void *ctx) {
+    (void)ctx;
+    double load = 0;
+    if (getloadavg(&load, 1) != 1) {
+        printf("  [FATAL] cannot read the load average\n");
+        exit(EXIT_FAILURE);
+    }
+    return load;
+}
+
+/** Holds a timing section back until the machine is quiet; fails the suite if never. */
+static inline void wait_for_quiet_machine(const char *section) {
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    /* The wait is not part of the suite's own time budget. */
+    unsigned left = alarm(0);
+    if (test_wait_quiet(section, test_system_load, NULL,
+                        TEST_QUIET_LOAD_PER_CPU * (double)(cpus > 0 ? cpus : 1),
+                        TEST_QUIET_BOUND_MS, 500, stdout) != 0)
+        exit(EXIT_FAILURE);
+    alarm(left);
+}
+
+/* No argument: every test.  "TEXT": names containing it.  "-x NAME...":
+ * exactly those (manage.sh's named runs). */
+static inline int test_selected(const char *name, int argc, char **argv) {
+    if (argc <= 1) return 1;
+    if (strcmp(argv[1], "-x") != 0) return strstr(name, argv[1]) != NULL;
+    for (int i = 2; i < argc; i++)
+        if (strcmp(name, argv[i]) == 0) return 1;
+    return 0;
+}
+
 static inline int test_run_suite(const char *suite, const TestCase *tests,
                                   size_t count, int min_assertions,
                                   unsigned alarm_seconds, int argc, char **argv) {
@@ -91,12 +167,17 @@ static inline int test_run_suite(const char *suite, const TestCase *tests,
     printf("--- %s ---\n", suite);
     int selected = 0;
     for (size_t i = 0; i < count; i++) {
-        if (filter && !strstr(tests[i].name, filter)) continue;
+        if (!test_selected(tests[i].name, argc, argv)) continue;
         selected++;
         int failed_before = g_tests_failed;
+        int run_before = g_tests_run;
+        /* The start line names the test a crash or a fatal exit ends in. */
         printf("  %s...\n", tests[i].name);
         tests[i].fn();
-        if (g_tests_failed != failed_before) printf("  -> %s FAILED\n", tests[i].name);
+        if (g_tests_failed != failed_before)
+            printf("  %s FAIL\n", tests[i].name);
+        else
+            printf("  %s PASS (%d checks)\n", tests[i].name, g_tests_run - run_before);
     }
 
     printf("\n--- Results: %s ---\n", suite);

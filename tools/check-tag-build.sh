@@ -15,9 +15,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANAGE="$ROOT/manage.sh"
 
-tmp="/tmp/check-tag-build-$$"
+mkdir -p "$ROOT/build/_selftest"
+tmp="$ROOT/build/_selftest/check-tag-build-$$"
 mkdir "$tmp"
-trap 'cd /; rm -rf "/tmp/check-tag-build-$$"' EXIT
+# The scratch lies inside this repository: git must not find it from there.
+export GIT_CEILING_DIRECTORIES="$ROOT/build/_selftest"
+trap 'cd "$ROOT/build/_selftest" && rm -rf "check-tag-build-$$"' EXIT
 
 fails=0
 fail() { echo "check-tag-build: FAIL: $1" >&2; fails=$((fails + 1)); }

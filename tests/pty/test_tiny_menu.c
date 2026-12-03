@@ -18,6 +18,7 @@
 #include "ptytest.h"
 #include "pty_assert.h"
 #include <stdlib.h>
+#include <string.h>
 
 int g_tests_run = 0;
 int g_tests_failed = 0;
@@ -87,6 +88,12 @@ static void test_menu(void) {
 }
 
 int main(int argc, char **argv) {
+    /* The names and selection of the project's runner (manage.sh). */
+    if (argc == 2 && strcmp(argv[1], "-l") == 0) {
+        puts("test_menu");
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "-x") == 0) argc = 1;
 #ifdef PTY_TINY_MENU
     g_menu = argc == 2 ? argv[1] : PTY_TINY_MENU;
     if (argc > 2) {
@@ -97,7 +104,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: %s PATH-TO-TINY-MENU\n", argv[0]);
         return 2;
     }
+    printf("  test_menu...\n");
     test_menu();
+    if (g_tests_failed)
+        printf("  test_menu FAIL\n");
+    else
+        printf("  test_menu PASS (%d checks)\n", g_tests_run);
     printf("%d assertions, %d failed\n", g_tests_run, g_tests_failed);
     /* A floor: an early return must not look like a pass. */
     if (g_tests_run < 9) {
