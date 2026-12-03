@@ -191,13 +191,16 @@ void pty_set_close_grace(PtySession *s, int ms) {
 /* Polls waitpid for up to @p ms; returns 1 once the child is reaped. */
 static int reap_within(PtySession *s, int ms) {
     int status;
-    for (int waited = 0; ; waited += 20) {
+    /* The clock, not a count of turns: a turn that drains a child which never
+     * stops writing takes much longer than its pause. */
+    long deadline = pty_now_ms() + ms;
+    for (;;) {
         pid_t r = waitpid(s->child_pid, &status, WNOHANG);
         if (r == s->child_pid || (r < 0 && errno == ECHILD)) {
             s->child_pid = -1;
             return 1;
         }
-        if (waited >= ms) return 0;
+        if (pty_now_ms() >= deadline) return 0;
         /* Keep the PTY drained: a child blocked on a full output buffer
          * cannot reach its own exit. */
         if (s->master_fd >= 0) pty_drain(s);

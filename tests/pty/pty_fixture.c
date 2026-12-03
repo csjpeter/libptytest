@@ -22,6 +22,9 @@
  *   flood N           print N numbered lines, exit 0
  *   queries N         raw mode; print N device-attribute queries, then sleep without
  *                     reading its input
+ *   spew              write lines without pause until killed
+ *   spew-orphan       leave a grandchild that spews while it holds the terminal,
+ *                     then exit 0
  *   exit N            exit with status N
  */
 
@@ -200,6 +203,23 @@ static int mode_await(const char *path, const char *fifo) {
     return fclose(fp) == 0 ? 0 : 1;
 }
 
+/* Writes without pause until the terminal goes away.  SIGHUP and SIGTERM keep
+ * their default action; the alarm only bounds a leaked process. */
+static int mode_spew(void) {
+    alarm(60);
+    static const char line[] = "spew-spew-spew-spew-spew-spew-spew\r\n";
+    for (;;) out(line);
+}
+
+/* The grandchild must survive the exit of the session leader (SIGHUP). */
+static int mode_spew_orphan(void) {
+    signal(SIGHUP, SIG_IGN);
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); return 2; }
+    if (pid == 0) return mode_spew();
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s MODE [ARGS]\n", argv[0]);
@@ -232,6 +252,8 @@ int main(int argc, char **argv) {
         sleep(30);
         return 0;
     }
+    if (strcmp(mode, "spew") == 0) return mode_spew();
+    if (strcmp(mode, "spew-orphan") == 0) return mode_spew_orphan();
     if (strcmp(mode, "exit") == 0 && argc > 2) return atoi(argv[2]);
     fprintf(stderr, "%s: unknown mode '%s'\n", argv[0], mode);
     return 2;

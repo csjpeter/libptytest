@@ -75,6 +75,10 @@ int pty_read_and_feed(PtySession *s) {
 
 /* How long pty_drain() waits for data the kernel has not delivered yet. */
 #define PTY_DRAIN_LATE_MS 15
+/* Ceiling on one pty_drain() while output keeps flowing: a child that never
+ * stops writing must not keep the caller.  Far more than emptying what a PTY
+ * can have buffered takes. */
+#define PTY_DRAIN_LIMIT_MS 100
 
 int pty_drain(PtySession *s) {
     if (!s || s->master_fd < 0) return 0;
@@ -84,10 +88,15 @@ int pty_drain(PtySession *s) {
      * closes (POLLHUP race on a non-blocking master).  Poll for it with a
      * short deadline instead of fixed pauses: the wait ends the moment data
      * arrives, or at EOF/EIO. */
-    long deadline = pty_now_ms() + PTY_DRAIN_LATE_MS;
+    long start = pty_now_ms();
+    long deadline = start + PTY_DRAIN_LATE_MS;
     for (;;) {
         int n = pty_read_and_feed(s);
-        if (n > 0) { total += n; continue; }
+        if (n > 0) {
+            total += n;
+            if (pty_now_ms() - start >= PTY_DRAIN_LIMIT_MS) return total;
+            continue;
+        }
         if (n != -2) return total;  /* EIO/EOF: slave closed and buffer empty */
         if (total > 0) return total;
         long remaining = deadline - pty_now_ms();

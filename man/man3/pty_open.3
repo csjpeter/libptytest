@@ -52,7 +52,8 @@ It costs its full length for a child that never exits by itself.
 .PP
 .BR pty_resize ()
 changes the window size.
-Pending output is processed first, at the old size; then the kernel is
+Pending output is processed first, at the old size (for at most about 100
+milliseconds if the child never stops writing); then the kernel is
 told the new size, which sends
 .B SIGWINCH
 to the child's foreground process group, and the screen is resized.
