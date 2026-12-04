@@ -146,14 +146,14 @@ cmake/          package config, pkg-config template, .deb build metadata
 ./manage.sh test        # unit tests, ASAN + UBSan; test/pty/functional take NAMEs (SUITE, SUITE:TEST, glob), --list
 ./manage.sh pty         # PTY tests, ASAN + UBSan
 ./manage.sh valgrind    # every unit suite under Valgrind, Release build
-./manage.sh coverage    # src/ line coverage: unit alone >= 80%, pty tests >= 80%, all >= 90%
+./manage.sh coverage    # raw counters per test kind in build/coverage/KIND/, per-file figures; no threshold
 ./manage.sh package     # build/packages/: exactly this run's .debs, lintian clean
 ./manage.sh consumer    # build and run the example against the .deb content
 ./manage.sh licence     # SPDX header in every file, one licence everywhere
 ./manage.sh check       # QA 1: everything except valgrind and coverage, with a summary;
                         # skips the suites when only docs/man/*.md/LICENSE changed
 ./manage.sh check-deep  # QA 2: unit, pty, functional, valgrind, coverage, result-format
-./manage.sh result-format  # the runner and build/result/<verb>.result (test, functional, pty, valgrind, coverage), the coverage counters
+./manage.sh result-format  # the runner and build/result/<verb>.result (test, functional, pty, valgrind, coverage), the coverage counters per kind
 ./manage.sh timing [KEY-N]  # "Gate 1 (PROJECT, KEY-N): ..." line from build/timing.log (every verb appends its seconds); with a key, names and comments it on the ticket
 ```
 

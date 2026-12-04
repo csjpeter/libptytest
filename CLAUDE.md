@@ -27,7 +27,7 @@ human.
 ./manage.sh pty        # PTY tests (ASAN + UBSan)
 ./manage.sh functional # functional tests: public API, real child, real PTY
 ./manage.sh functional-coverage # every exported function/macro has a row in docs/functional-coverage.md
-./manage.sh result-format # (part of check-deep) self-test of the suite runner and the result file, then build/result/*.result and build/coverage/{unit,external}
+./manage.sh result-format # (part of check-deep) self-test of the suite runner and the result file, then build/result/*.result and build/coverage/<kind>
 ./manage.sh check      # QA 1: scripts (licence, private-names, functional-coverage, test-bins, test-sleeps, version, tag-build-test, timing-log, test-base-check, qa-levels-test, in a queue), unit, pty, functional, package (+lintian), consumer, package-output; no valgrind/coverage; a docs-only diff skips the suites
 ./manage.sh check-deep # QA 2: unit, pty, functional, valgrind, coverage, result-format (run by the checker agent, not per ticket)
 ./manage.sh test test_screen:test_utf8               # one test
@@ -37,8 +37,8 @@ human.
 themselves (`run_suites` in `manage.sh`, no ctest) and write
 `build/result/<verb>.result` (policies/manage-sh-model.md).  `test`, `pty` and
 `functional` take names (`SUITE`, `SUITE:TEST`, a test, globs; `--list` prints
-them; `-R REGEX` selects suites); a named run writes no result file. `coverage` leaves its instrumented trees and counters in
-`build/coverage/unit` and `build/coverage/external`. `tools/check-result.sh`
+them; `-R REGEX` selects suites); a named run writes no result file. `coverage` runs every suite once on the instrumented tree
+`build/_coverage`, leaves each kind's raw counters in `build/coverage/<kind>/` and holds no threshold. `tools/check-result.sh`
 holds the self-test.
 
 Tests are declared one per line in `tests/CMakeLists.txt` as

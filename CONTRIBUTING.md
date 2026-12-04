@@ -30,7 +30,7 @@ licence is not GPL-3.0-only compatible.
 
 ```sh
 ./manage.sh check     # QA 1: every gate but valgrind and coverage (licence, lintian, ...)
-./manage.sh check-deep # QA 2: valgrind and the coverage floors
+./manage.sh check-deep # QA 2: valgrind and coverage (thresholds: the devboard's)
 ```
 
 A change that is not covered by a test which can fail is not finished.
