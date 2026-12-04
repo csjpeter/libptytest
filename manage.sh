@@ -18,9 +18,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
 BUILD_DIR_DEBUG="$BUILD_DIR/_debug"
 BUILD_DIR_TEST="$BUILD_DIR/_test"
-# The instrumented trees of the coverage verb, one per scope, with their raw
-# counters; the integrator reads them (policies/manage-sh-model.md).
+# The coverage verb: the one instrumented build tree (.gcno), the raw
+# counters per test kind that the devboard and the integrator read
+# (policies/manage-sh-model.md), and the developer's report.
+BUILD_DIR_COVBUILD="$BUILD_DIR/_coverage"
 BUILD_DIR_COVERAGE="$BUILD_DIR/coverage"
+BUILD_DIR_COVREPORT="$BUILD_DIR/_covreport"
 BUILD_DIR_VALGRIND="$BUILD_DIR/_valgrind"
 BUILD_DIR_CONSUMER="$BUILD_DIR/_consumer"
 PACKAGE_DIR="$BUILD_DIR/packages"
@@ -39,15 +42,6 @@ SUITE_TIMEOUT="${MANAGE_SUITE_TIMEOUT:-600}"
 # override exists so that tools/check-timing.sh can test the record without
 # touching the real one (policies/manage-sh-model.md, "Every verb times itself").
 TIMING_LOG="${MANAGE_TIMING_LOG:-$BUILD_DIR/timing.log}"
-
-# Line coverage of the library sources (src/) below these fails the run.
-# The policy's floor is 80% for the unit tests alone and 80% for the
-# externally driven tests together; a project may set them higher, never
-# lower (policies/testing-model.md, "Coverage").  The figure for all tests
-# together is this project's own gate, at the policy's target.
-COVERAGE_UNIT_THRESHOLD=80
-COVERAGE_EXTERNAL_THRESHOLD=80
-COVERAGE_THRESHOLD=90
 
 # QA 1 (check) skips the test suites when every path changed against the
 # mainline matches one of these shell patterns (policies/testing-model.md,
@@ -76,9 +70,9 @@ Commands:
                         -R REGEX selects suites; --list prints every name.  A
                         named run writes no result file
   pty [NAME...]         PTY tests: real programs through a real PTY, ASAN + UBSan
-  coverage              Line coverage of src/: unit alone, functional+pty tests
-                        alone, and all together; fails if any is below its
-                        threshold; leaves the counters in build/coverage/{unit,external}
+  coverage              Every suite once on one instrumented build; the raw
+                        counters of each kind in build/coverage/KIND/, per-file
+                        figures printed, no threshold (fails only with a suite)
   valgrind              Every unit suite under Valgrind on a clean Release build
   consumer              Build and run the example against the built .deb packages
   test-bins             Self-test tools/check-test-bins.sh, then build and check
@@ -656,93 +650,140 @@ run_valgrind() {
         "valgrind;--error-exitcode=1;--leak-check=full;--errors-for-leak-kinds=definite;--track-fds=no;--quiet"
 }
 
-# coverage_scope <scope> <categories>: an instrumented build tree of its own
-# under build/coverage/<scope>/, counters zeroed, only those suites run on
-# it, then <scope>.info, product code only.
-coverage_scope() {
-    local scope="$1" cats="$2" dir="$BUILD_DIR_COVERAGE/$1" rc=0
-    local info="$BUILD_DIR_COVERAGE/coverage-$1.info" sum
-    cmake -S "$SCRIPT_DIR" -B "$dir" -DCMAKE_BUILD_TYPE=Debug \
-          -DENABLE_COVERAGE=ON -DPTYTEST_ENABLE_ASAN=OFF -DPTYTEST_BUILD_TESTS=ON \
-          -DPTYTEST_TEST_WRAPPER= || return 1
-    cmake --build "$dir" --parallel "$JOBS" || return 1
-    check_test_bins "$dir" || return 1
-    lcov --zerocounters --directory "$dir" || return 1
-    # The tests' verdict counts: a failing suite fails the coverage run, but
-    # the other suites and the capture still happen.
-    SUITE_FILTER=""
-    run_suites "$scope/" "$dir" "$cats" || rc=1
-    lcov --capture --directory "$dir" --output-file "$info.all" || return 1
-    # Product code only, one list for every report: the library sources.
-    lcov --extract "$info.all" "$SCRIPT_DIR/src/*" --output-file "$info" || return 1
-    sum="$(lcov --summary "$info" | sed -n 's/.*lines\.*: *[0-9.]*% (\([0-9]*\) of \([0-9]*\) lines).*/\1 \2/p')"
-    if [ -z "$sum" ]; then
-        echo "coverage: could not read the line counts of $info" >&2
-        return 1
-    fi
-    R_SCOPES+=("scope: $scope build/coverage/$scope ${sum% *} ${sum#* }")
-    return "$rc"
-}
-
-# line_rate <info>: the line coverage percentage lcov reports.
-line_rate() {
-    local pct
-    pct="$(lcov --summary "$1" | awk '/lines\.*:/ { sub("%", "", $2); print $2 }')"
-    if [ -z "$pct" ]; then
-        echo "coverage: could not read the line rate of $1" >&2
-        return 1
-    fi
-    echo "$pct"
-}
-
-# coverage: two gated figures, as policies/testing-model.md "Coverage" asks,
-# each on product code (src/) only --
-#   - the unit tests alone;
-#   - the tests that drive the program from outside (functional, pty,
-#     integration) together;
-# and the two together, held to this project's own higher threshold.  The
-# instrumented trees and their counters stay in build/coverage/unit and
-# build/coverage/external for the integrator.
-run_coverage() {
-    result_begin coverage
+# build_coverage: the one instrumented tree; it holds every .gcno.
+build_coverage() {
     if ! command -v lcov >/dev/null; then
         echo "lcov is not installed; install it with: ./manage.sh deps" >&2
         return 1
     fi
-    local dir="$BUILD_DIR_COVERAGE" failed=0
-    mkdir -p "$dir"
-    coverage_scope unit unit || failed=1
-    coverage_scope external "functional pty integration" || failed=1
-    [ -f "$dir/coverage-unit.info" ] && [ -f "$dir/coverage-external.info" ] || return 1
-    lcov --add-tracefile "$dir/coverage-unit.info" \
-         --add-tracefile "$dir/coverage-external.info" \
-         --output-file "$dir/coverage-all.info" || return 1
+    cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR_COVBUILD" -DCMAKE_BUILD_TYPE=Debug \
+          -DENABLE_COVERAGE=ON -DPTYTEST_ENABLE_ASAN=OFF -DPTYTEST_BUILD_TESTS=ON \
+          -DPTYTEST_TEST_WRAPPER= || return 1
+    cmake --build "$BUILD_DIR_COVBUILD" --parallel "$JOBS" || return 1
+    check_test_bins "$BUILD_DIR_COVBUILD"
+}
 
-    local f
-    for f in unit external all; do
-        echo "=== $f ==="
-        lcov --list "$dir/coverage-$f.info"
+# remove_in <dir> <literal name...>: removes those entries of <dir>.  The
+# guard matters: "cd ''" succeeds and changes nothing.
+remove_in() {
+    local dir="$1"
+    shift
+    [[ -n "$dir" && -d "$dir" ]] || { echo "ERROR: unsafe path: '$dir'" >&2; return 1; }
+    local name
+    for name in "$@"; do
+        case "$name" in
+            unit|functional|integration|pty|browser|external|html|tree) ;;
+            *) echo "ERROR: unexpected name: '$name'" >&2; return 1 ;;
+        esac
+    done
+    ( cd "$dir" && rm -rf -- "$@" )
+}
+
+# coverage_kind <kind>: the suites of one kind, once, their counters written
+# under build/coverage/<kind>/ (GCOV_PREFIX), so no kind sees or zeroes the
+# counters of another.  A counter that lands in the build tree anyway (a
+# child that dropped the environment) is moved to <kind>/_stray/.
+coverage_kind() {
+    local kind="$1" rc=0 f to
+    mkdir -p "$BUILD_DIR_COVERAGE/$kind"
+    SUITE_FILTER=""
+    GCOV_PREFIX="$BUILD_DIR_COVERAGE/$kind" \
+        run_suites "$kind/" "$BUILD_DIR_COVBUILD" "$kind" || rc=1
+    while IFS= read -r f; do
+        to="$BUILD_DIR_COVERAGE/$kind/_stray/${f#"$BUILD_DIR_COVBUILD/"}"
+        mkdir -p "$(dirname "$to")"
+        mv -- "$f" "$to"
+    done < <(find "$BUILD_DIR_COVBUILD" -name '*.gcda')
+    return "$rc"
+}
+
+# line_counts <info>: "<covered> <total>" as lcov reports them.
+line_counts() {
+    local sum
+    sum="$(lcov --summary "$1" | sed -n 's/.*lines\.*: *[0-9.]*% (\([0-9]*\) of \([0-9]*\) lines).*/\1 \2/p')"
+    if [ -z "$sum" ]; then
+        echo "coverage: could not read the line counts of $1" >&2
+        return 1
+    fi
+    echo "$sum"
+}
+
+# coverage_capture <kind>: <kind>.info from that kind's counters, product code
+# (src/) only, with the lines it never reached counted from base.info.  lcov
+# wants the .gcda beside the .gcno, so a throwaway copy of the build tree
+# receives the kind's counters; the copy goes again, so that the only .gcno
+# files left are those of the build tree.
+coverage_capture() {
+    local kind="$1" work="$BUILD_DIR_COVREPORT" data="$BUILD_DIR_COVERAGE/$1"
+    remove_in "$work" tree || return 1
+    mkdir "$work/tree" || return 1
+    cp -a "$BUILD_DIR_COVBUILD/." "$work/tree/" || return 1
+    if [ -d "$data/_stray" ]; then
+        cp -a "$data/_stray/." "$work/tree/" || return 1
+    fi
+    if [ -d "$data$BUILD_DIR_COVBUILD" ]; then
+        cp -a "$data$BUILD_DIR_COVBUILD/." "$work/tree/" || return 1
+    fi
+    lcov --quiet --capture --directory "$work/tree" \
+         --output-file "$work/$kind.raw.info" || return 1
+    lcov --quiet --add-tracefile "$work/base.info" --add-tracefile "$work/$kind.raw.info" \
+         --output-file "$work/$kind.all-files.info" || return 1
+    lcov --quiet --extract "$work/$kind.all-files.info" "$SCRIPT_DIR/src/*" \
+         --output-file "$work/$kind.info" || return 1
+    remove_in "$work" tree
+}
+
+# coverage_report <kind...>: the per-file figures of each kind and of the
+# union of all, for developers, and a scope line per kind in the result file.
+coverage_report() {
+    local work="$BUILD_DIR_COVREPORT" kind sum
+    local -a union=()
+    lcov --quiet --capture --initial --directory "$BUILD_DIR_COVBUILD" \
+         --output-file "$work/base.info" || return 1
+    for kind in "$@"; do
+        coverage_capture "$kind" || return 1
+        union+=(--add-tracefile "$work/$kind.info")
+    done
+    lcov --quiet "${union[@]}" --output-file "$work/union.info" || return 1
+    for kind in "$@" union; do
+        echo "=== $kind ==="
+        lcov --list "$work/$kind.info" || return 1
+        sum="$(line_counts "$work/$kind.info")" || return 1
+        echo "Line coverage of src/, $kind: ${sum% *} of ${sum#* } lines"
+        [ "$kind" = union ] ||
+            R_SCOPES+=("scope: $kind build/coverage/$kind ${sum% *} ${sum#* }")
     done
     if command -v genhtml >/dev/null; then
-        genhtml --quiet "$dir/coverage-all.info" --output-directory "$dir/html"
-        echo "HTML report: $dir/html/index.html"
+        genhtml --quiet "$work/union.info" --output-directory "$work/html" || return 1
+        echo "HTML report: $work/html/index.html"
     fi
+}
 
-    local unit ext all
-    unit="$(line_rate "$dir/coverage-unit.info")"
-    ext="$(line_rate "$dir/coverage-external.info")"
-    all="$(line_rate "$dir/coverage-all.info")"
-    report_rate() {  # report_rate <label> <pct> <threshold>
-        echo "Line coverage of src/, $1: $2% (threshold $3%)"
-        if ! awk -v p="$2" -v t="$3" 'BEGIN { exit !(p >= t) }'; then
-            echo "coverage: $1 at $2% is below the threshold of $3%" >&2
-            failed=1
-        fi
-    }
-    report_rate "unit tests alone" "$unit" "$COVERAGE_UNIT_THRESHOLD"
-    report_rate "pty tests (functional+pty+integration)" "$ext" "$COVERAGE_EXTERNAL_THRESHOLD"
-    report_rate "all tests" "$all" "$COVERAGE_THRESHOLD"
-    return "$failed"
+# coverage: one instrumented build, every suite of every kind once, the raw
+# counters per kind in build/coverage/<kind>/ for the devboard and the
+# integrator (policies/manage-sh-model.md, "Coverage").  No threshold here:
+# the verb fails only when a suite (or the build or the report) fails.
+run_coverage() {
+    result_begin coverage
+    build_coverage || return 1
+    # Counters of an earlier run would be counted as this run's.
+    find "$BUILD_DIR_COVBUILD" -name '*.gcda' -delete
+    mkdir -p "$BUILD_DIR_COVERAGE" "$BUILD_DIR_COVREPORT"
+    remove_in "$BUILD_DIR_COVERAGE" unit functional integration pty browser external html || return 1
+    remove_in "$BUILD_DIR_COVREPORT" tree html || return 1
+    local kind rc=0
+    local -a kinds=()
+    for kind in unit functional integration pty browser; do
+        [ -d "$BUILD_DIR_COVBUILD/tests/$kind/bin" ] || continue
+        kinds+=("$kind")
+        coverage_kind "$kind" || rc=1
+    done
+    if [ "${#kinds[@]}" -eq 0 ]; then
+        echo "coverage: no test kind was built" >&2
+        return 1
+    fi
+    coverage_report "${kinds[@]}" || return 1
+    return "$rc"
 }
 
 # ---------------------------------------------------------------------------

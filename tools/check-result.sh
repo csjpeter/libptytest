@@ -8,8 +8,9 @@
 # functional, pty, valgrind and coverage write one result file in the format
 # manage-result/1.  Without arguments this script checks the files the verbs
 # left (they must exist, parse and agree with their exit code) and the
-# counters coverage left in build/coverage/{unit,external}.  With --self-test
-# it first proves that the runner and the validator can fail.
+# counters coverage left per test kind in build/coverage/KIND/, with every
+# declared test run once.  With --self-test it first proves that the runner,
+# the validator and the coverage verb (on a small fake project) can fail.
 #
 # Usage: check-result.sh [--self-test]
 set -euo pipefail
@@ -99,15 +100,31 @@ check_files() {
     for v in test functional pty valgrind coverage; do
         validate "$dir/$v.result" "$v" || fail "$v.result is not a valid result"
     done
-    local scope
-    for scope in unit external; do
-        if [ ! -d "$ROOT/build/coverage/$scope" ]; then
-            fail "build/coverage/$scope does not exist"
-        elif [ -z "$(find "$ROOT/build/coverage/$scope" -name '*.gcno' -print -quit)" ] \
-             || [ -z "$(find "$ROOT/build/coverage/$scope" -name '*.gcda' -print -quit)" ]; then
-            fail "build/coverage/$scope holds no .gcno/.gcda counters"
+    check_coverage "$ROOT" "$dir/coverage.result"
+}
+
+# check_coverage <project root> <coverage.result>: for each kind the project
+# has (a tests/KIND directory), counters of that kind and one scope line; one
+# tree of notes; as many suite lines as declared tests, so none ran twice.
+check_coverage() {
+    local root="$1" res="$2" kind declared ran lines
+    [ -n "$(find "$root/build/_coverage" -name '*.gcno' -print -quit)" ] \
+        || fail "build/_coverage holds no .gcno files"
+    for kind in unit functional integration pty browser; do
+        if [ ! -d "$root/tests/$kind" ]; then
+            [ ! -d "$root/build/coverage/$kind" ] || fail "build/coverage/$kind exists for a kind the project lacks"
+            continue
         fi
+        if [ ! -d "$root/build/coverage/$kind" ] \
+           || [ -z "$(find "$root/build/coverage/$kind" -name '*.gcda' -print -quit)" ]; then
+            fail "build/coverage/$kind holds no .gcda counters"
+        fi
+        lines="$(awk -v k="$kind" '$1 == "scope:" && $2 == k && $3 == "build/coverage/" k { n++ } END { print n + 0 }' "$res")"
+        [ "$lines" -eq 1 ] || fail "coverage.result has $lines scope lines of $kind"
     done
+    declared="$(awk '/^project_test\(/ { n++ } END { print n + 0 }' "$root/tests/CMakeLists.txt")"
+    ran="$(awk '/^suite: / { n++ } END { print n + 0 }' "$res")"
+    [ "$ran" -eq "$declared" ] || fail "coverage ran $ran suites, $declared tests are declared"
 }
 
 # --- the self-test -----------------------------------------------------------
@@ -328,6 +345,8 @@ EOS
     grep -q '^status: error' "$res" && grep -q '^exit: 3$' "$res" || fail "runner: failed build is not status error, exit 3"
     unset MANAGE_SOURCE_ONLY MANAGE_RESULT_DIR MANAGE_SUITE_TIMEOUT
 
+    self_test_coverage "$tmp"
+
     # An unknown verb prints the usage and exits 2; help exits 0.
     rc=0
     "$ROOT/manage.sh" no-such-verb > /dev/null 2> "$tmp/usage.err" || rc=$?
@@ -336,10 +355,84 @@ EOS
     "$ROOT/manage.sh" help > /dev/null || fail "help does not exit 0"
 }
 
+# The coverage verb on a small fake project with real gcc counters: each
+# suite runs once, each kind's counters stay apart, the unions are per line,
+# a low figure does not fail the verb and a failing suite does.
+self_test_coverage() {
+    local p="$1/cov" kind log="$1/cov/ran.log" res rc before
+    mkdir -p "$p/src" "$p/tests/unit" "$p/tests/pty" "$p/main"
+    printf 'int a(void)\n{\n    return 1;\n}\nint b(void)\n{\n    return 2;\n}\nint c(void)\n{\n    return 3;\n}\n' > "$p/src/lib.c"
+    printf 'project_test(unit u_a)\nproject_test(pty p_b)\n' > "$p/tests/CMakeLists.txt"
+    # The unit suite calls a() only, the pty suite b() only; nothing calls c().
+    for kind in unit:a pty:b; do
+        cat > "$p/main/${kind%:*}.c" <<EOS
+#include <stdio.h>
+#include <stdlib.h>
+int ${kind#*:}(void);
+int main(void)
+{
+    FILE *f = fopen("$log", "a");
+    if (!f) return 1;
+    fprintf(f, "${kind%:*}\\n");
+    fclose(f);
+    ${kind#*:}();
+    puts("1 assertions, 0 failed");
+    return getenv("FAKE_FAIL") ? 1 : 0;
+}
+EOS
+    done
+    res="$p/result/coverage.result"
+    # fake_coverage: run_coverage with the fake project as the tree.
+    fake_coverage() {
+        ( export MANAGE_SOURCE_ONLY=1 MANAGE_RESULT_DIR="$p/result"
+          # shellcheck disable=SC1091
+          source "$ROOT/manage.sh"
+          SCRIPT_DIR="$p"
+          BUILD_DIR_COVBUILD="$p/build/_coverage"
+          BUILD_DIR_COVERAGE="$p/build/coverage"
+          BUILD_DIR_COVREPORT="$p/build/_covreport"
+          build_coverage() {
+              local k s o="$BUILD_DIR_COVBUILD/obj"
+              mkdir -p "$o" "$BUILD_DIR_COVBUILD/tests/unit/bin" "$BUILD_DIR_COVBUILD/tests/pty/bin"
+              gcc --coverage -c "$p/src/lib.c" -o "$o/lib.o" || return 1
+              for s in unit:u_a pty:p_b; do
+                  k="${s%:*}"
+                  gcc --coverage -c "$p/main/$k.c" -o "$o/$k.o" &&
+                  gcc --coverage "$o/$k.o" "$o/lib.o" -o "$BUILD_DIR_COVBUILD/tests/$k/bin/${s#*:}" || return 1
+              done
+          }
+          run_coverage ) > "$p/run.out" 2>&1
+    }
+    rc=0
+    fake_coverage || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        cat "$p/run.out" >&2
+        fail "coverage: a low figure failed the verb (exit $rc)"
+        return 0
+    fi
+    [ "$(sort "$log" | tr '\n' ' ')" = "pty unit " ] || fail "coverage: not every suite ran once: $(tr '\n' ' ' < "$log")"
+    validate "$res" coverage || fail "coverage: invalid result file"
+    # lib.c has 6 instrumented lines, 2 per function.
+    grep -qx 'scope: unit build/coverage/unit 2 6' "$res" || fail "coverage: unit scope: $(cat "$res")"
+    grep -qx 'scope: pty build/coverage/pty 2 6' "$res" || fail "coverage: pty scope: $(cat "$res")"
+    grep -qx 'Line coverage of src/, union: 4 of 6 lines' "$p/run.out" || fail "coverage: the union is not 4 of 6"
+    before="$fails"
+    check_coverage "$p" "$res"
+    [ "$fails" -eq "$before" ] || fail "coverage: the check rejects a good run"
+    # The check can fail: a suite listed twice.
+    { cat "$res"; awk '/^suite: / { print; exit }' "$res"; } > "$p/twice.result"
+    if ( check_coverage "$p" "$p/twice.result"; [ "$fails" -eq "$before" ] ) 2> "$p/check.err"; then
+        fail "coverage: the check accepts a suite that ran twice"
+    fi
+    rc=0
+    FAKE_FAIL=1 fake_coverage || rc=$?
+    [ "$rc" -ne 0 ] && grep -q '^status: fail' "$res" || fail "coverage: failing suites did not fail the verb"
+}
+
 cleanup_tmp() {
     local d="$1"
     case "$d" in "$ROOT/build/_selftest/check-result-"*) ;; *) return 0 ;; esac
-    ( cd "$d" && rm -rf build pbuild qbuild nbuild result )
+    ( cd "$d" && rm -rf build pbuild qbuild nbuild result cov )
     rm -f "$d/good.result" "$d/bad.result" "$d/missing.result" "$d/run.out" \
           "$d/usage.err" "$d/marker" "$d/validate.err" "$d/meet"
     rmdir "$d"
