@@ -1,4 +1,4 @@
-.TH PTY_SAVE_EVIDENCE 3 2026-10-03 "libptytest 0.1" "libptytest Manual"
+.TH PTY_SAVE_EVIDENCE 3 2026-12-09 "libptytest 0.1" "libptytest Manual"
 .SH NAME
 pty_save_evidence \- keep the evidence of a failed assertion in files
 .SH SYNOPSIS
@@ -12,7 +12,7 @@ pty_save_evidence \- keep the evidence of a failed assertion in files
 .BR pty_save_evidence ()
 writes three files into the directory
 .IR dir ,
-creating it if it does not exist (one level only; its parent must exist):
+creating it if it does not exist (one level only, mode 0755; its parent must exist):
 .TP
 .IB name .report.txt
 .I text
@@ -33,6 +33,16 @@ loads it back into a session of the same size for inspection.
 Files of the same names are replaced.
 .I name
 must not contain \(oq/\(cq.
+New files have mode 0644, less the umask.
+.PP
+Whoever else can write in the directory could aim these predictable names
+at a file of the caller.
+The call therefore refuses, and writes nothing there, if
+.I dir
+is a symbolic link, is not owned by the effective user, or is writable by
+its group or by others.
+A symbolic link at one of the file names is never followed: the call fails
+at that file.
 .PP
 A log keeps what was printed; these files keep what was on the screen,
 with its colours, which is what a CI job can attach to a failed run.
@@ -57,6 +67,12 @@ build directory, and remove it with the build.
 set if an argument is invalid
 .RB ( EINVAL ),
 the directory cannot be created, or a file cannot be written completely.
+A refused directory gives
+.B ENOTDIR
+(a symbolic link, or not a directory) or
+.B EPERM
+(owner or mode); a symbolic link at a file name gives
+.BR ELOOP .
 .SH EXAMPLE
 .EX
 PTYTEST_EVIDENCE_DIR=$PWD/build/evidence ctest \-L pty

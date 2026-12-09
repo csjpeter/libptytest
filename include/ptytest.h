@@ -453,6 +453,8 @@ PTYTEST_API int pty_wait_region_style(PtySession *s, const PtyRegion *reg,
  *        pty_screen_dump_ansi().  Existing files of the same name are
  *        replaced.  The assertion macros call it when PTYTEST_EVIDENCE_DIR
  *        is set.
+ *        A symlink at @p dir or at a file name, and a @p dir that another
+ *        user owns or that group or others may write in, are refused.
  * @return 0 on success, -1 with errno set.
  */
 PTYTEST_API int pty_save_evidence(PtySession *s, const char *dir, const char *name,

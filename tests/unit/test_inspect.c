@@ -455,6 +455,80 @@ static void test_save_evidence(void) {
     pty_close(s);
 }
 
+/* A directory that others may write in, or reached through a symlink, lets
+ * them aim the predictable evidence names at a file of the caller. */
+static void test_evidence_refuses_symlinks_and_open_dirs(void) {
+    snprintf(g_evdir, sizeof(g_evdir), "%s/evidence-safe-%d", PTY_TEST_TMPDIR,
+             (int)getpid());
+    char victim[600], link[600], buf[1024];
+    snprintf(victim, sizeof(victim), "%s.victim", g_evdir);
+    FILE *fp = fopen(victim, "w");
+    ASSERT(fp != NULL && fputs("precious", fp) >= 0 && fclose(fp) == 0, "victim made");
+    PtySession *s = term(8, 2);
+    mode_t mask = umask(0);
+
+    ASSERT(pty_save_evidence(s, g_evdir, "n", "x") == 0, "a new directory is used");
+    struct stat st;
+    ASSERT(stat(g_evdir, &st) == 0 && (st.st_mode & 0777) == 0755,
+           "the new directory is writable by its owner only, whatever the umask");
+    snprintf(link, sizeof(link), "%s/n.report.txt", g_evdir);
+    ASSERT(stat(link, &st) == 0 && (st.st_mode & 0777) == 0644,
+           "and so are the files");
+    remove_evidence("n");
+    umask(mask);
+
+    static const char *const suffixes[] = { "report.txt", "screen.txt", "screen.ansi" };
+    for (size_t i = 0; i < 3; i++) {
+        snprintf(link, sizeof(link), "%s/n.%s", g_evdir, suffixes[i]);
+        ASSERT(symlink(victim, link) == 0, "symlink planted");
+        errno = 0;
+        ASSERT(pty_save_evidence(s, g_evdir, "n", "report text") == -1 &&
+               errno == ELOOP, "a symlink at an evidence name fails the call");
+        ASSERT(read_file(PTY_TEST_TMPDIR, strrchr(victim, '/') + 1, buf,
+                         sizeof(buf)) == 0 && strcmp(buf, "precious") == 0,
+               "and its target is untouched");
+        remove_evidence("n");
+    }
+
+    static const mode_t open_modes[] = { 0775, 0757, 01777 };
+    snprintf(link, sizeof(link), "%s/n.report.txt", g_evdir);
+    for (size_t i = 0; i < 3; i++) {
+        ASSERT(chmod(g_evdir, open_modes[i]) == 0, "mode set");
+        errno = 0;
+        ASSERT(pty_save_evidence(s, g_evdir, "n", "x") == -1 && errno == EPERM,
+               "a directory writable by group or others is refused");
+        ASSERT(access(link, F_OK) != 0, "nothing was written into it");
+    }
+    ASSERT(chmod(g_evdir, 0700) == 0, "mode restored");
+
+    char dirlink[600];
+    snprintf(dirlink, sizeof(dirlink), "%s.link", g_evdir);
+    ASSERT(symlink(g_evdir, dirlink) == 0, "directory symlink planted");
+    errno = 0;
+    ASSERT(pty_save_evidence(s, dirlink, "n", "x") == -1 && errno == ENOTDIR,
+           "a symlink as the directory is refused");
+    char slashed[610];
+    snprintf(slashed, sizeof(slashed), "%s//", dirlink);
+    errno = 0;
+    ASSERT(pty_save_evidence(s, slashed, "n", "x") == -1 && errno == ENOTDIR,
+           "also with trailing slashes");
+    ASSERT(access(link, F_OK) != 0, "nothing was written through it");
+    ASSERT(unlink(dirlink) == 0, "directory symlink removed");
+
+    /* A directory of another user: root can make one, others find one. */
+    const char *foreign = "/usr";
+    if (geteuid() == 0) {
+        ASSERT(chown(g_evdir, 1, (gid_t)-1) == 0, "given away");
+        foreign = g_evdir;
+    }
+    errno = 0;
+    ASSERT(pty_save_evidence(s, foreign, "n", "x") == -1 && errno == EPERM,
+           "a directory of another user is refused");
+
+    ASSERT(rmdir(g_evdir) == 0 && unlink(victim) == 0, "cleaned up");
+    pty_close(s);
+}
+
 static PtySession *g_ev;
 static int g_region_line, g_wait_line;
 static void fail_region_with_evidence(void) {
@@ -801,6 +875,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_style_compare),
         TEST_CASE(test_wait_region_without_child),
         TEST_CASE(test_save_evidence),
+        TEST_CASE(test_evidence_refuses_symlinks_and_open_dirs),
         TEST_CASE(test_assertion_saves_evidence),
         TEST_CASE(test_cell_describe),
         TEST_CASE(test_dump_c),
