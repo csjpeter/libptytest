@@ -83,6 +83,20 @@ static void test_run_twice_is_refused(void) {
     pty_close(s);
 }
 
+/* A later session's child must not hold an earlier session's PTY master: it
+ * could read and type into that session, and keep its terminal open. */
+static void test_later_child_has_no_earlier_master(void) {
+    const char *argv_a[] = { "cat", NULL };
+    PtySession *a = start(40, 5, argv_a);
+    const char *argv_b[] = { PTY_FIXTURE, "masters", NULL };
+    PtySession *b = start(40, 5, argv_b);
+    ASSERT_WAIT_FOR(b, "MASTERS=", 3000);
+    ASSERT_ROW_CONTAINS(b, 0, "MASTERS=0");
+    ASSERT_EXIT_STATUS(b, 0, 3000);
+    pty_close(b);
+    pty_close(a);
+}
+
 /* ── Environment ─────────────────────────────────────────────────────── */
 
 static void test_default_environment(void) {
@@ -544,6 +558,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_cat_interactive),
         TEST_CASE(test_missing_program_fails_at_run),
         TEST_CASE(test_run_twice_is_refused),
+        TEST_CASE(test_later_child_has_no_earlier_master),
         TEST_CASE(test_default_environment),
         TEST_CASE(test_setenv_override_and_unset),
         TEST_CASE(test_keys_normal_mode),
