@@ -36,6 +36,8 @@ A close-on-exec pipe reports a failed exec back to the parent, so a missing
 binary fails at
 .BR pty_run (3)
 instead of as a later, misleading timeout.
+The master is close-on-exec, so the programs of different sessions cannot
+reach each other's terminal.
 This layer also implements input
 .RB ( pty_send (3)),
 window size changes

@@ -26,10 +26,12 @@
  *   spew-orphan       leave a grandchild that spews while it holds the terminal,
  *                     then exit 0
  *   exit N            exit with status N
+ *   masters           print MASTERS=N, the number of PTY master descriptors held
  */
 
 #define _DEFAULT_SOURCE
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -221,6 +223,24 @@ static int mode_spew_orphan(void) {
     return 0;
 }
 
+/* A descriptor of a PTY master links to /dev/ptmx (or /dev/pts/ptmx). */
+static int mode_masters(void) {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) { perror("/proc/self/fd"); return 2; }
+    int masters = 0;
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        char target[256];
+        ssize_t n = readlinkat(dirfd(dir), e->d_name, target, sizeof(target) - 1);
+        if (n < 0) continue;            /* "." and ".." are not links */
+        target[n] = '\0';
+        if (strstr(target, "ptmx")) masters++;
+    }
+    closedir(dir);
+    printf("MASTERS=%d\n", masters);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s MODE [ARGS]\n", argv[0]);
@@ -256,6 +276,7 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "spew") == 0) return mode_spew();
     if (strcmp(mode, "spew-orphan") == 0) return mode_spew_orphan();
     if (strcmp(mode, "exit") == 0 && argc > 2) return atoi(argv[2]);
+    if (strcmp(mode, "masters") == 0) return mode_masters();
     fprintf(stderr, "%s: unknown mode '%s'\n", argv[0], mode);
     return 2;
 }

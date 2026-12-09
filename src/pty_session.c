@@ -149,6 +149,11 @@ int pty_run(PtySession *s, const char *argv[]) {
         _exit(127);
     }
 
+    /* forkpty() cannot open the master close-on-exec.  Without the flag the
+     * child of every later session inherits it, and can read and type into
+     * this one.  A failure is handled below, with the other master setup. */
+    int cloexec_errno = fcntl(master_fd, F_SETFD, FD_CLOEXEC) < 0 ? errno : 0;
+
     close(errpipe[1]);
     int child_errno = 0;
     ssize_t n;
@@ -170,8 +175,9 @@ int pty_run(PtySession *s, const char *argv[]) {
 
     /* Non-blocking master: every read is driven by poll() with a deadline. */
     int flags = fcntl(master_fd, F_GETFL);
-    if (flags < 0 || fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        int e = errno;
+    if (cloexec_errno || flags < 0 ||
+        fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        int e = cloexec_errno ? cloexec_errno : errno;
         pty_signal(s, SIGKILL);
         int status;
         waitpid(pid, &status, 0);

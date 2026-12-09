@@ -81,6 +81,13 @@ for a missing program.
 The exec result is reported through a close-on-exec pipe, so a missing
 binary fails here rather than later as a timeout.
 .PP
+The PTY master is marked close-on-exec: the program of a later session, and
+what it starts, does not inherit it.
+The mark is set right after
+.BR forkpty (3),
+not atomically with it: a program that another thread of the test starts in
+between still inherits the master.
+.PP
 .BR pty_setenv ()
 returns 0, or \-1 for a NULL session, an empty name, a name containing
 \(oq=\(cq, or an allocation failure.
