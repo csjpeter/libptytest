@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Peter Csaszar (Császár Péter)
+# Created: 2026-12-10
+# The include arrows devboard-cli code-quality allows: FROM TO... (module names).
+pty_internal ptytest
+pty_assert ptytest
+pty_compare pty_internal
+pty_screen pty_internal
+pty_session pty_internal
+pty_sync pty_internal

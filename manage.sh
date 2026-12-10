@@ -52,6 +52,10 @@ QA1_SUITES="unit pty functional"
 # The ref the changed paths are read against (the mainline).
 QA_BASE="${MANAGE_QA_BASE:-origin/main}"
 
+# The commit of the last green gate 2: the full code quality analysis compares
+# the number of listed sites with it.  CODE_QUALITY_SINCE overrides it.
+QUALITY_GREEN="$BUILD_DIR/code-quality.green"
+
 JOBS="$(nproc)"
 
 usage() {
@@ -84,12 +88,20 @@ Commands:
   functional-coverage   Self-test tools/check-functional-coverage.sh, then fail if an
                         exported function or macro has no row in the map
                         docs/functional-coverage.md
+  static                Self-test tools/check-static.sh, then devboard-cli
+                        code-quality: a new, grown or stale site against
+                        code-quality.allow fails, and so does a line the
+                        mainline's allow file does not have
+  static-full           devboard-cli code-quality --gate2: every site listed;
+                        fails when code-quality.allow has more sites than at
+                        the last green check-deep (CODE_QUALITY_SINCE overrides)
   private-names         Self-test tools/check-private-names.sh, then fail if a
                         tracked file names the owner's private domain
   scripts               The independent checks of check, in a queue: licence,
                         private-names, functional-coverage, test-bins,
                         test-sleeps, version, tag-build-test, timing-log,
-                        test-base-check, qa-levels-test
+                        test-base-check, qa-levels-test,
+                        static
   test-sleeps           Self-test tools/check-test-sleeps.sh, then fail on a sleep
                         in test code outside the wait helper
   check                 QA 1: scripts, unit, pty, functional, package, consumer,
@@ -98,7 +110,8 @@ Commands:
                         is non-code (NON_CODE_PATHS) the suites are skipped and
                         it says so.  Prints a summary to compare against CI
   check-deep            QA 2: unit, pty, functional (ASAN + UBSan), valgrind,
-                        coverage and result-format; results in build/result/
+                        coverage, result-format and static-full; results in
+                        build/result/
   qa-levels-test        Self-test tools/check-qa-levels.sh: which gates check
                         and check-deep run, and when check skips the suites
   package [deb|rpm|all] Build the packages into build/packages/ (emptied first;
@@ -192,6 +205,34 @@ run_private_names() {
 run_test_sleeps() {
     "$SCRIPT_DIR/tools/check-test-sleeps.sh" --self-test
     "$SCRIPT_DIR/tools/check-test-sleeps.sh"
+}
+
+# static: the code quality check of the devboard (policies/code-design-model.md,
+# "The measures are held by one static tool").  The tool decides; the settings
+# are code-quality.conf, code-quality.arrows and code-quality.allow.
+static_tree() {
+    devboard-cli code-quality --base "$QA_BASE" "$SCRIPT_DIR"
+}
+
+# The self-test: this wiring must be able to fail; then the tree.
+run_static() {
+    "$SCRIPT_DIR/tools/check-static.sh"
+    static_tree
+}
+
+# static-full: the full analysis, failing when the listed sites grew.
+run_static_full() {
+    local since="${CODE_QUALITY_SINCE:-}"
+    if [ -z "$since" ] && [ -s "$QUALITY_GREEN" ]; then
+        since="$(cat "$QUALITY_GREEN")"
+    fi
+    devboard-cli code-quality --gate2 ${since:+--since "$since"} "$SCRIPT_DIR"
+}
+
+# record_quality_green: HEAD is what the next gate 2 compares with.
+record_quality_green() {
+    mkdir -p "$(dirname "$QUALITY_GREEN")"
+    git -C "$SCRIPT_DIR" rev-parse HEAD > "$QUALITY_GREEN"
 }
 
 # test-bins: the checker must be able to fail (its self-test), then the
@@ -1065,7 +1106,7 @@ all_non_code() {
 # The gates, in order.  "scripts" is one queued step of independent checks
 # (SCRIPT_ITEMS); it always runs.
 CHEAP_GATES="scripts"
-SCRIPT_ITEMS="licence private-names functional-coverage test-bins test-sleeps version tag-build-test timing-log test-base-check qa-levels-test"
+SCRIPT_ITEMS="licence private-names functional-coverage test-bins test-sleeps version tag-build-test timing-log test-base-check qa-levels-test static"
 PACKAGE_GATES="package consumer package-output"
 
 # qa1_gates: reads the changed paths on stdin and prints the gates of QA 1,
@@ -1082,7 +1123,7 @@ qa1_gates() {
 
 # qa2_gates: the gates of check-deep.
 qa2_gates() {
-    echo "unit pty functional valgrind coverage result-format"
+    echo "unit pty functional valgrind coverage result-format static-full"
 }
 
 # run_scripts: the items of SCRIPT_ITEMS through a queue of MANAGE_JOBS
@@ -1224,7 +1265,8 @@ run_check() {
 
 # check-deep: QA 2.
 run_check_deep() {
-    run_gates "$(qa2_gates)"
+    run_gates "$(qa2_gates)" || return 1
+    record_quality_green
 }
 
 clean() {
@@ -1334,7 +1376,7 @@ cmd="${1:-help}"
 # starts (check runs its gates this way) are timed in turn.
 case "$cmd" in
     deps|test-base|build|debug|test|pty|functional|functional-coverage|coverage|valgrind|consumer|\
-    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|result-format|check|check-deep|package)
+    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|static|static-full|result-format|check|check-deep|package)
         if [ -z "${MANAGE_INNER:-}" ]; then
             t_start="$(date +%s)"
             t_rc=0
@@ -1373,6 +1415,8 @@ case "$cmd" in
     licence) run_licence ;;
     private-names) run_private_names ;;
     test-bins) run_test_bins ;;
+    static)    run_static ;;
+    static-full) run_static_full ;;
     check)     run_check ;;
     check-deep) run_check_deep ;;
     qa-levels-test) "$SCRIPT_DIR/tools/check-qa-levels.sh" ;;
