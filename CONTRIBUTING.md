@@ -31,6 +31,10 @@ licence is not GPL-3.0-only compatible.
 ```sh
 ./manage.sh check     # QA 1: every gate but valgrind and coverage (licence, lintian, ...)
 ./manage.sh check-deep # QA 2: valgrind and coverage (thresholds: the devboard's)
+./manage.sh static    # in check: devboard-cli code-quality against code-quality.allow
+./manage.sh static-full # in check-deep: the full analysis; the list must not grow
 ```
+
+`code-quality.allow` only shrinks: fix the code you touch, never add a line.
 
 A change that is not covered by a test which can fail is not finished.

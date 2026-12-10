@@ -51,7 +51,7 @@ done
 [ ! -s "$tmp/notice" ] || fail "code diff: a skip notice was printed"
 
 for s in licence private-names functional-coverage test-bins test-sleeps version \
-         tag-build-test timing-log test-base-check qa-levels-test; do
+         tag-build-test timing-log test-base-check qa-levels-test static; do
     has "$SCRIPT_ITEMS" "$s" || fail "the scripts step lacks $s"
 done
 
@@ -82,7 +82,7 @@ has "$g" unit || fail "empty diff: suites skipped"
 
 # 5. check-deep: valgrind and coverage, the sanitizer suites, the result check.
 g="$(qa2_gates)"
-for s in valgrind coverage unit pty functional result-format; do
+for s in valgrind coverage unit pty functional result-format static-full; do
     has "$g" "$s" || fail "check-deep lacks $s"
 done
 

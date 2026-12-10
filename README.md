@@ -152,10 +152,18 @@ cmake/          package config, pkg-config template, .deb build metadata
 ./manage.sh licence     # SPDX header in every file, one licence everywhere
 ./manage.sh check       # QA 1: everything except valgrind and coverage, with a summary;
                         # skips the suites when only docs/man/*.md/LICENSE changed
-./manage.sh check-deep  # QA 2: unit, pty, functional, valgrind, coverage, result-format
+./manage.sh check-deep  # QA 2: unit, pty, functional, valgrind, coverage, result-format, static-full
+./manage.sh static      # devboard-cli code-quality against code-quality.allow (part of check)
+./manage.sh static-full # its full analysis; fails when the list grew (part of check-deep)
 ./manage.sh result-format  # the runner and build/result/<verb>.result (test, functional, pty, valgrind, coverage), the coverage counters per kind
 ./manage.sh timing [KEY-N]  # "Gate 1 (PROJECT, KEY-N): ..." line from build/timing.log (every verb appends its seconds); with a key, names and comments it on the ticket
 ```
+
+The code measures are held by one tool, `devboard-cli code-quality` (part of
+devboard).  Its settings are `code-quality.conf` and `code-quality.arrows`; the
+sites that were past a check when it was switched on are in
+`code-quality.allow`.  The tool made that list and it only shrinks: a line goes
+when the code is fixed, and no finding is waived.
 
 One test: `build/_test/tests/test-screen test_utf8` (substring filter, `-l`
 lists the tests).
