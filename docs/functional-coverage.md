@@ -43,7 +43,7 @@ Row format: `` `symbol` | `file::test_function` ``.  Gaps, if any, read
 | `pty_send_str` | `tests/pty/test_session.c::test_cat_interactive` |
 | `pty_wait_for` | `tests/pty/test_session.c::test_echo` |
 | `pty_wait_until` | `tests/pty/test_session.c::test_cat_interactive` |
-| `pty_settle` | `tests/pty/test_session.c::test_cat_interactive` |
+| `pty_settle` | `tests/pty/test_session.c::test_settle` |
 | `pty_wait_exit` | `tests/pty/test_session.c::test_wait_exit_status` |
 | `pty_drain` | `tests/functional/test_api.c::test_drain` |
 | `pty_feed` | `tests/pty/test_render.c::test_attributes_and_colours` |
