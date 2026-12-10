@@ -30,16 +30,8 @@ int g_tests_failed = 0;
  * screen is final.  The tty turns "\n" into "\r\n" (ONLCR); scenarios move
  * the cursor explicitly instead of relying on line feeds. */
 static PtySession *show(int cols, int rows, const char *bytes) {
-    PtySession *s = pty_open(cols, rows);
-    if (!s) {
-        printf("  [FATAL] pty_open(%d, %d) failed\n", cols, rows);
-        exit(EXIT_FAILURE);
-    }
     const char *argv[] = { PTY_FIXTURE, "print", bytes, NULL };
-    if (pty_run(s, argv) != 0) {
-        printf("  [FATAL] pty_run(%s) failed: %s\n", PTY_FIXTURE, strerror(errno));
-        exit(EXIT_FAILURE);
-    }
+    PtySession *s = test_pty_start(cols, rows, argv);
     int st = pty_wait_exit(s, 5000);
     if (st != 0) {
         printf("  [FATAL] the fixture exited with %d\n", st);
@@ -233,9 +225,9 @@ static void test_answers_through_the_pty(void) {
     const char *argv[] = { PTY_FIXTURE, "dsr", NULL };
     PtySession *s = pty_open(40, 10);
     ASSERT(s != NULL, "pty_open");
-    ASSERT(pty_run(s, argv) == 0, "pty_run");
-    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", 3000);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
+    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
@@ -335,16 +327,16 @@ static void test_waiting_for_a_picture(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
     PtySession *s = pty_open(20, 8);
     ASSERT(s != NULL, "pty_open");
-    ASSERT(pty_run(s, argv) == 0, "pty_run");
+    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
     const char *const status[] = { "status: ok", NULL };
-    ASSERT_WAIT_REGION(s, PTY_REGION(6, 0, 1, 0), status, 3000);
+    ASSERT_WAIT_REGION(s, PTY_REGION(6, 0, 1, 0), status, TEST_WAIT_MS);
     const char *const never[] = { "status: broken", NULL };
     char report[4096];
     ASSERT(pty_wait_region(s, &PTY_REGION(6, 0, 1, 0), never, 200, report,
                            sizeof(report)) == 1, "the wait times out");
     ASSERT_HAS(report, "+    6 |status: ok", "and shows the screen at the deadline");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 

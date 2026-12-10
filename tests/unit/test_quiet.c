@@ -46,13 +46,37 @@ static void test_never_quiet_fails_with_the_load(void) {
            "message with the observed load");
 }
 
+static void test_waits_share_one_budget(void) {
+    char log[512] = { 0 };
+    FILE *out = fmemopen(log, sizeof(log) - 1, "w");
+    ASSERT(out != NULL, "fmemopen");
+    long budget = 60000;
+    int busy = 3;
+    ASSERT(test_wait_quiet_budget("one", scripted, &busy, 2.0, &budget, 1, out) == 0,
+           "goes on once the load fell");
+    ASSERT(budget < 60000 && budget > 0, "the time waited is taken from the budget");
+    budget = 20;
+    busy = 1000000;
+    ASSERT(test_wait_quiet_budget("two", scripted, &busy, 2.0, &budget, 1, out) == -1,
+           "the rest of the budget ends the wait");
+    ASSERT(budget == 0, "nothing is left");
+    busy = 1;
+    ASSERT(test_wait_quiet_budget("three", scripted, &busy, 2.0, &budget, 1, out) == -1,
+           "a spent budget gives a busy machine no new wait");
+    busy = 0;
+    ASSERT(test_wait_quiet_budget("four", scripted, &busy, 2.0, &budget, 1, out) == 0,
+           "a quiet machine still goes on");
+    fclose(out);
+}
+
 int main(int argc, char **argv) {
     static const TestCase tests[] = {
         TEST_CASE(test_quiet_at_once_says_nothing),
         TEST_CASE(test_busy_then_quiet_writes_both_lines),
         TEST_CASE(test_never_quiet_fails_with_the_load),
+        TEST_CASE(test_waits_share_one_budget),
     };
     return test_run_suite("quiet machine wait", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          7, 30, argc, argv);
+                          14, 30, argc, argv);
 }

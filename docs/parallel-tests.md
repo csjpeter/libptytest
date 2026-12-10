@@ -10,8 +10,10 @@ file lists the suites in the serial order. Nothing needs the devboard.
 
 The `scripts` step of `check` runs its independent checks through a queue of
 the same width, each with its own output and scratch directory
-(`build/_selftest/`).  Timing tests wait for a quiet machine
-(`wait_for_quiet_machine()`), so the suite timeout is 600 s.
+(`build/_selftest/`).  Timing tests and every start of a PTY child wait for a
+quiet machine (`wait_for_quiet_machine()`, `test_pty_run()`).  The waits of a
+suite share one budget of 300 s, below the suite timeout (600 s, and 480 s in
+`tests/CMakeLists.txt`).
 
 ## Suites that need a real process or a shared resource
 

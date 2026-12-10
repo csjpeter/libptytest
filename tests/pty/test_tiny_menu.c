@@ -15,8 +15,16 @@
  * build/tests/<category>/bin/ must.
  */
 
+/* In this project's build the start waits for a quiet machine (the test
+ * kit); a consumer builds the file against the installed library alone. */
+#ifdef PTY_TINY_MENU
+#include "test_helpers.h"
+#else
 #include "ptytest.h"
 #include "pty_assert.h"
+#define TEST_WAIT_MS 3000
+#define test_pty_run pty_run
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,7 +37,7 @@ static void test_menu(void) {
     PtySession *s = pty_open(30, 8);
     ASSERT(s != NULL, "pty_open");
     const char *argv[] = { g_menu, NULL };
-    ASSERT(pty_run(s, argv) == 0, "start the menu");
+    ASSERT(test_pty_run(s, argv) == 0, "start the menu");
 
     /* The whole screen, cell for cell: a shifted column fails this.  Wait
      * for the exact picture, never for a clock, and not for one word of it:
@@ -44,7 +52,7 @@ static void test_menu(void) {
         "Up/Down, Enter, q",
         NULL
     };
-    ASSERT_WAIT_SCREEN(s, first, 3000);
+    ASSERT_WAIT_SCREEN(s, first, TEST_WAIT_MS);
 
     /* Styles as a picture too: one legend character per cell. */
     static const PtyStyleKey legend[] = {
@@ -75,13 +83,13 @@ static void test_menu(void) {
     PtyRegion list = PTY_REGION(2, 0, 3, 12);
     list.label = "menu items";
     const char *const second[] = { "   Open", " > Save", "   Quit", NULL };
-    ASSERT_WAIT_REGION(s, list, second, 3000);
+    ASSERT_WAIT_REGION(s, list, second, TEST_WAIT_MS);
     const char *const second_style[] = { "............", ".RRRRRRRR...", NULL };
     ASSERT_REGION_STYLE(s, list, second_style, legend);
 
     pty_send_key(s, PTY_KEY_ENTER);
     /* Exit status first, then what it left on the main screen. */
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "Selected: Save");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Tiny menu");
     pty_close(s);

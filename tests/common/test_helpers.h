@@ -27,6 +27,7 @@
 #endif
 
 #include "pty_assert.h"
+#include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -44,6 +45,9 @@ typedef struct {
 } TestCase;
 
 #define TEST_CASE(fn) { #fn, fn }
+
+/** The one ceiling of a test's wait for a screen, a condition or an exit. */
+#define TEST_WAIT_MS 3000
 
 /** How often test_wait_cond() looks at its condition, in milliseconds. */
 #define TEST_WAIT_POLL_MS 10
@@ -81,7 +85,8 @@ static inline int test_wait_cond(int (*cond)(void *ctx), void *ctx, int timeout_
 
 /** The machine is quiet while its 1-minute load is below this per processor. */
 #define TEST_QUIET_LOAD_PER_CPU 1.5
-/** Ceiling of the wait; manage.sh's suite timeout is larger. */
+/** Ceiling of all the quiet waits of one suite run together.  The timeouts of
+ * tests/CMakeLists.txt and manage.sh are larger than it plus a suite's alarm. */
 #define TEST_QUIET_BOUND_MS (300L * 1000L)
 
 /** Reads the load; the parameter that makes the wait testable. */
@@ -117,6 +122,22 @@ static inline int test_wait_quiet(const char *section, TestLoadFn read_load,
     return 0;
 }
 
+/**
+ * @brief test_wait_quiet() out of a budget shared by every wait of a run.
+ *
+ * The time waited is taken from @p budget_ms; a spent budget leaves a busy
+ * machine no wait at all.
+ */
+static inline int test_wait_quiet_budget(const char *section, TestLoadFn read_load,
+                                         void *ctx, double wanted, long *budget_ms,
+                                         int poll_ms, FILE *log) {
+    long start = test_now_ms();
+    int rc = test_wait_quiet(section, read_load, ctx, wanted, *budget_ms, poll_ms, log);
+    long spent = test_now_ms() - start;
+    *budget_ms = rc == 0 && spent < *budget_ms ? *budget_ms - spent : 0;
+    return rc;
+}
+
 static inline double test_system_load(void *ctx) {
     (void)ctx;
     double load = 0;
@@ -129,14 +150,41 @@ static inline double test_system_load(void *ctx) {
 
 /** Holds a timing section back until the machine is quiet; fails the suite if never. */
 static inline void wait_for_quiet_machine(const char *section) {
+    static long budget_ms = TEST_QUIET_BOUND_MS;
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    double wanted = TEST_QUIET_LOAD_PER_CPU * (double)(cpus > 0 ? cpus : 1);
+    /* A quiet machine leaves the alarm alone: re-arming it rounds. */
+    if (test_system_load(NULL) < wanted) return;
     /* The wait is not part of the suite's own time budget. */
     unsigned left = alarm(0);
-    if (test_wait_quiet(section, test_system_load, NULL,
-                        TEST_QUIET_LOAD_PER_CPU * (double)(cpus > 0 ? cpus : 1),
-                        TEST_QUIET_BOUND_MS, 500, stdout) != 0)
+    if (test_wait_quiet_budget(section, test_system_load, NULL, wanted,
+                               &budget_ms, 500, stdout) != 0)
         exit(EXIT_FAILURE);
     alarm(left);
+}
+
+/* --- starting a child ------------------------------------------------------
+ *
+ * A PTY start is a timing section: every test starts its child here. */
+
+/** pty_run() once the machine is quiet. */
+static inline int test_pty_run(PtySession *s, const char *argv[]) {
+    wait_for_quiet_machine(argv[0]);
+    return pty_run(s, argv);
+}
+
+/** A new session with its child running; ends the suite if it cannot be had. */
+static inline PtySession *test_pty_start(int cols, int rows, const char *argv[]) {
+    PtySession *s = pty_open(cols, rows);
+    if (!s) {
+        printf("  [FATAL] pty_open(%d, %d) failed\n", cols, rows);
+        exit(EXIT_FAILURE);
+    }
+    if (test_pty_run(s, argv) != 0) {
+        printf("  [FATAL] pty_run(%s) failed: %s\n", argv[0], strerror(errno));
+        exit(EXIT_FAILURE);
+    }
+    return s;
 }
 
 /* No argument: every test.  "TEXT": names containing it.  "-x NAME...":

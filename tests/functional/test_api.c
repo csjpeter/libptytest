@@ -23,23 +23,10 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-static PtySession *start(int cols, int rows, const char *argv[]) {
-    PtySession *s = pty_open(cols, rows);
-    if (!s) {
-        printf("  [FATAL] pty_open(%d, %d) failed\n", cols, rows);
-        exit(EXIT_FAILURE);
-    }
-    if (pty_run(s, argv) != 0) {
-        printf("  [FATAL] pty_run(%s) failed: %s\n", argv[0], strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-    return s;
-}
-
 static PtySession *print_and_finish(int cols, int rows, const char *bytes) {
     const char *argv[] = { PTY_FIXTURE, "print", bytes, NULL };
-    PtySession *s = start(cols, rows, argv);
-    if (pty_wait_exit(s, 3000) != 0) {
+    PtySession *s = test_pty_start(cols, rows, argv);
+    if (pty_wait_exit(s, TEST_WAIT_MS) != 0) {
         printf("  [FATAL] fixture print did not exit cleanly\n");
         exit(EXIT_FAILURE);
     }
@@ -78,8 +65,8 @@ static int drained_all(void *ctx) {
 
 static void test_drain(void) {
     const char *argv[] = { PTY_FIXTURE, "print", "drained", NULL };
-    DrainCtx d = { start(20, 3, argv), 0, 0 };
-    ASSERT(test_wait_cond(drained_all, &d, 3000) == 0, "the drained text arrives");
+    DrainCtx d = { test_pty_start(20, 3, argv), 0, 0 };
+    ASSERT(test_wait_cond(drained_all, &d, TEST_WAIT_MS) == 0, "the drained text arrives");
     ASSERT(!d.failed, "drain does not fail");
     ASSERT(d.total >= 7, "drain returned the bytes it read");
     ASSERT_SCREEN_CONTAINS(d.s, "drained");
@@ -125,8 +112,8 @@ static void test_screen_compare(void) {
 /* pty_screen_dump_ansi: replaying the dump reproduces text and styles */
 static void test_dump_ansi_roundtrip(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
-    PtySession *s = start(20, 8, argv);
-    ASSERT_WAIT_FOR(s, "status: ok", 3000);
+    PtySession *s = test_pty_start(20, 8, argv);
+    ASSERT_WAIT_FOR(s, "status: ok", TEST_WAIT_MS);
     char *dump = NULL;
     size_t dump_len = 0;
     FILE *fp = open_memstream(&dump, &dump_len);
@@ -155,14 +142,14 @@ static void test_dump_ansi_roundtrip(void) {
     free(dump);
     pty_close(copy);
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
 /* pty_wait_region_style: satisfied by the drawn styles, times out with a report */
 static void test_wait_region_style(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
-    PtySession *s = start(20, 8, argv);
+    PtySession *s = test_pty_start(20, 8, argv);
     PtyRegion box = PTY_REGION(1, 2, 4, 12);
     const char *const good[] = {
         "............",
@@ -172,7 +159,7 @@ static void test_wait_region_style(void) {
         NULL
     };
     char report[2048];
-    ASSERT(pty_wait_region_style(s, &box, good, legend, 3000,
+    ASSERT(pty_wait_region_style(s, &box, good, legend, TEST_WAIT_MS,
                                  report, sizeof(report)) == 0, "styles match");
     const char *const bad[] = {
         "............",
@@ -185,7 +172,7 @@ static void test_wait_region_style(void) {
                                  report, sizeof(report)) == 1, "one differing row");
     ASSERT(report[0] != '\0', "timeout leaves a report saying why");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 

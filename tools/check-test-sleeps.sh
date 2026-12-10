@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Peter Csaszar (Császár Péter)
 # Created: 2026-12-03
-# Fails on a sleep in test code outside the wait helper.
+# Fails on a sleep or a settle wait in test code outside the wait helper.
 #
 # policies/testing-model.md, "The wait helper is the only place that sleeps".
 # Looked for: sleep, usleep, nanosleep, clock_nanosleep and poll(NULL calls
-# in tests/ (C), and the sleep command in tests/ and tools/ (shell).  A poll
-# loop cannot wait by the clock without one of these.  The allow-list names
+# in tests/ (C), pty_settle() calls there (a wait for silence, not for a
+# condition; only its own tests use it), and the sleep command in tests/ and
+# tools/ (shell).  The allow-list names
 # every site that stays, with how many lines it may have and why.
 #
 # Usage: check-test-sleeps.sh [--self-test | <project-dir>]
@@ -19,6 +20,8 @@ ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
 # file|lines|reason
 ALLOW='tests/common/test_helpers.h|2|the wait helper: the poll interval of its two waits
 tests/pty/pty_fixture.c|2|the fixture child own behaviour, not a wait of a test
+tests/pty/test_session.c|3|the tests of pty_settle itself
+tests/unit/test_inspect.c|1|pty_settle without a child is refused
 tools/check-result.sh|1|a fake hung suite, cut by the suite timeout'
 
 # check <dir>: prints the offending files; fails if there is one.
@@ -28,7 +31,7 @@ check() {
         rel="${f#"$dir/"}"
         [ "$rel" != tools/check-test-sleeps.sh ] || continue
         case "$rel" in
-            *.c|*.h) hits="$(awk '/(^|[^A-Za-z0-9_])(sleep|usleep|nanosleep|clock_nanosleep)[ \t]*\(|poll[ \t]*\([ \t]*NULL/ { print FNR ": " $0 }' "$f")" ;;
+            *.c|*.h) hits="$(awk '/(^|[^A-Za-z0-9_])(sleep|usleep|nanosleep|clock_nanosleep|pty_settle)[ \t]*\(|poll[ \t]*\([ \t]*NULL/ { print FNR ": " $0 }' "$f")" ;;
             *) hits="$(awk '/(^[ \t]*|[;&|][ \t]*)sleep[ \t]/ { print FNR ": " $0 }' "$f")" ;;
         esac
         [ -n "$hits" ] || continue
@@ -49,7 +52,7 @@ self_test() {
     mkdir -p "$work/tests/pty" "$work/tools"
     echo 'int x; /* no wait */ void f(void) { pty_sleepless(); }' > "$work/tests/pty/a.c"
     check "$work" > "$work/out" || { echo "self-test: a clean tree failed"; fails=1; }
-    for planted in 'usleep(10);' 'sleep (1);' 'nanosleep(&t, NULL);' 'poll(NULL, 0, 5);'; do
+    for planted in 'usleep(10);' 'sleep (1);' 'nanosleep(&t, NULL);' 'poll(NULL, 0, 5);' 'pty_settle(s, 100);'; do
         echo "void f(void) { $planted }" > "$work/tests/pty/a.c"
         if check "$work" > "$work/out"; then echo "self-test: planted '$planted' passed"; fails=1; fi
     done

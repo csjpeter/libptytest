@@ -24,42 +24,29 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-static PtySession *start(int cols, int rows, const char *argv[]) {
-    PtySession *s = pty_open(cols, rows);
-    if (!s) {
-        printf("  [FATAL] pty_open(%d, %d) failed\n", cols, rows);
-        exit(EXIT_FAILURE);
-    }
-    if (pty_run(s, argv) != 0) {
-        printf("  [FATAL] pty_run(%s) failed: %s\n", argv[0], strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-    return s;
-}
-
 /* ── Running programs ────────────────────────────────────────────────── */
 
 static void test_echo(void) {
     const char *argv[] = { "echo", "Hello PTY", NULL };
-    PtySession *s = start(40, 10, argv);
-    ASSERT_WAIT_FOR(s, "Hello PTY", 3000);
+    PtySession *s = test_pty_start(40, 10, argv);
+    ASSERT_WAIT_FOR(s, "Hello PTY", TEST_WAIT_MS);
     ASSERT_ROW_CONTAINS(s, 0, "Hello PTY");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
 static void test_cat_interactive(void) {
     const char *argv[] = { "cat", NULL };
-    PtySession *s = start(40, 10, argv);
+    PtySession *s = test_pty_start(40, 10, argv);
     ASSERT(pty_send_str(s, "test123\n") == 0, "send");
-    ASSERT_WAIT_FOR(s, "test123", 3000);
-    /* The tty echoes the line, then cat prints it again: two rows. */
-    ASSERT(pty_settle(s, 100) == 0, "settle");
+    /* The tty echoes the line, then cat prints it again: wait for both. */
+    const char *const twice[] = { "test123", "test123", NULL };
+    ASSERT_WAIT_REGION(s, PTY_REGION(0, 0, 2, 0), twice, TEST_WAIT_MS);
     ASSERT_ROW_CONTAINS(s, 0, "test123");
     ASSERT_ROW_CONTAINS(s, 1, "test123");
     ASSERT(pty_wait_until(s, (PtyPredicate)NULL, NULL, 10) == -1, "NULL predicate");
     pty_send_key(s, PTY_KEY_CTRL_D);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
@@ -68,7 +55,7 @@ static void test_missing_program_fails_at_run(void) {
     ASSERT(s != NULL, "pty_open");
     const char *argv[] = { "/nonexistent/ptytest-no-such-program", NULL };
     errno = 0;
-    int rc = pty_run(s, argv);
+    int rc = test_pty_run(s, argv);
     int e = errno;
     pty_close(s);
     ASSERT(rc == -1, "pty_run reports the failed exec");
@@ -77,9 +64,9 @@ static void test_missing_program_fails_at_run(void) {
 
 static void test_run_twice_is_refused(void) {
     const char *argv[] = { "cat", NULL };
-    PtySession *s = start(20, 5, argv);
+    PtySession *s = test_pty_start(20, 5, argv);
     errno = 0;
-    ASSERT(pty_run(s, argv) == -1 && errno == EINVAL, "second pty_run refused");
+    ASSERT(test_pty_run(s, argv) == -1 && errno == EINVAL, "second pty_run refused");
     pty_close(s);
 }
 
@@ -87,12 +74,12 @@ static void test_run_twice_is_refused(void) {
  * could read and type into that session, and keep its terminal open. */
 static void test_later_child_has_no_earlier_master(void) {
     const char *argv_a[] = { "cat", NULL };
-    PtySession *a = start(40, 5, argv_a);
+    PtySession *a = test_pty_start(40, 5, argv_a);
     const char *argv_b[] = { PTY_FIXTURE, "masters", NULL };
-    PtySession *b = start(40, 5, argv_b);
-    ASSERT_WAIT_FOR(b, "MASTERS=", 3000);
+    PtySession *b = test_pty_start(40, 5, argv_b);
+    ASSERT_WAIT_FOR(b, "MASTERS=", TEST_WAIT_MS);
     ASSERT_ROW_CONTAINS(b, 0, "MASTERS=0");
-    ASSERT_EXIT_STATUS(b, 0, 3000);
+    ASSERT_EXIT_STATUS(b, 0, TEST_WAIT_MS);
     pty_close(b);
     pty_close(a);
 }
@@ -101,15 +88,15 @@ static void test_later_child_has_no_earlier_master(void) {
 
 static void test_default_environment(void) {
     const char *argv[] = { PTY_FIXTURE, "env", "TERM", NULL };
-    PtySession *s = start(40, 5, argv);
-    ASSERT_WAIT_FOR(s, "TERM=xterm-256color", 3000);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    PtySession *s = test_pty_start(40, 5, argv);
+    ASSERT_WAIT_FOR(s, "TERM=xterm-256color", TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 
     setenv("COLUMNS", "999", 1);
     const char *argv2[] = { PTY_FIXTURE, "env", "COLUMNS", NULL };
-    s = start(40, 5, argv2);
-    ASSERT_WAIT_FOR(s, "COLUMNS unset", 3000);
+    s = test_pty_start(40, 5, argv2);
+    ASSERT_WAIT_FOR(s, "COLUMNS unset", TEST_WAIT_MS);
     pty_close(s);
     unsetenv("COLUMNS");
 }
@@ -119,8 +106,8 @@ static void test_setenv_override_and_unset(void) {
     ASSERT(s != NULL, "pty_open");
     ASSERT(pty_setenv(s, "TERM", "vt100") == 0, "override TERM");
     const char *argv[] = { PTY_FIXTURE, "env", "TERM", NULL };
-    ASSERT(pty_run(s, argv) == 0, "pty_run");
-    ASSERT_WAIT_FOR(s, "TERM=vt100", 3000);
+    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
+    ASSERT_WAIT_FOR(s, "TERM=vt100", TEST_WAIT_MS);
     pty_close(s);
 
     /* The test's own environment is untouched, and an unset reaches the
@@ -130,8 +117,8 @@ static void test_setenv_override_and_unset(void) {
     ASSERT(s != NULL, "pty_open");
     ASSERT(pty_setenv(s, "PTYTEST_PROBE", NULL) == 0, "unset");
     const char *argv2[] = { PTY_FIXTURE, "env", "PTYTEST_PROBE", NULL };
-    ASSERT(pty_run(s, argv2) == 0, "pty_run");
-    ASSERT_WAIT_FOR(s, "PTYTEST_PROBE unset", 3000);
+    ASSERT(test_pty_run(s, argv2) == 0, "pty_run");
+    ASSERT_WAIT_FOR(s, "PTYTEST_PROBE unset", TEST_WAIT_MS);
     pty_close(s);
     ASSERT(strcmp(getenv("PTYTEST_PROBE"), "parent") == 0, "parent env unchanged");
     unsetenv("PTYTEST_PROBE");
@@ -144,7 +131,7 @@ static int key_gives(PtySession *s, PtyKey key, const char *hex) {
     char want[64];
     snprintf(want, sizeof(want), "K:%s", hex);
     if (pty_send_key(s, key) != 0) return 0;
-    int ok = pty_wait_for(s, want, 3000) == 0;
+    int ok = pty_wait_for(s, want, TEST_WAIT_MS) == 0;
     if (!ok) pty_screen_dump(s, stdout);
     /* Clear the screen so the next key's answer is not confused with this
      * one's. */
@@ -154,8 +141,8 @@ static int key_gives(PtySession *s, PtyKey key, const char *hex) {
 
 static void test_keys_normal_mode(void) {
     const char *argv[] = { PTY_FIXTURE, "keys", NULL };
-    PtySession *s = start(40, 10, argv);
-    ASSERT_WAIT_FOR(s, "READY", 3000);
+    PtySession *s = test_pty_start(40, 10, argv);
+    ASSERT_WAIT_FOR(s, "READY", TEST_WAIT_MS);
     ASSERT(key_gives(s, PTY_KEY_UP, "1b5b41"), "Up is CSI A");
     ASSERT(key_gives(s, PTY_KEY_DOWN, "1b5b42"), "Down is CSI B");
     ASSERT(key_gives(s, PTY_KEY_RIGHT, "1b5b43"), "Right is CSI C");
@@ -186,14 +173,14 @@ static void test_keys_normal_mode(void) {
     ASSERT(key_gives(s, PTY_KEY_CTRL('x'), "18"), "Ctrl-X");
     ASSERT(key_gives(s, PTY_KEY_CTRL_C, "03"), "Ctrl-C (raw mode: a byte)");
     ASSERT(pty_send_str(s, "q") == 0, "quit");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
 static void test_keys_application_mode(void) {
     const char *argv[] = { PTY_FIXTURE, "appkeys", NULL };
-    PtySession *s = start(40, 10, argv);
-    ASSERT_WAIT_FOR(s, "READY", 3000);
+    PtySession *s = test_pty_start(40, 10, argv);
+    ASSERT_WAIT_FOR(s, "READY", TEST_WAIT_MS);
     ASSERT(key_gives(s, PTY_KEY_UP, "1b4f41"), "Up is SS3 A under DECCKM");
     ASSERT(key_gives(s, PTY_KEY_DOWN, "1b4f42"), "Down is SS3 B");
     ASSERT(key_gives(s, PTY_KEY_RIGHT, "1b4f43"), "Right is SS3 C");
@@ -202,7 +189,7 @@ static void test_keys_application_mode(void) {
     ASSERT(key_gives(s, PTY_KEY_END, "1b4f46"), "End is SS3 F");
     ASSERT(key_gives(s, PTY_KEY_PGUP, "1b5b357e"), "PgUp is unaffected");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
@@ -210,25 +197,25 @@ static void test_keys_application_mode(void) {
 
 static void test_cursor_position_report(void) {
     const char *argv[] = { PTY_FIXTURE, "dsr", NULL };
-    PtySession *s = start(40, 10, argv);
+    PtySession *s = test_pty_start(40, 10, argv);
     /* A program that asks where the cursor is blocks until the terminal
      * answers; the emulator has to answer like a real one. */
-    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", 3000);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
 static void test_resize_delivers_sigwinch(void) {
     const char *argv[] = { PTY_FIXTURE, "winch", NULL };
-    PtySession *s = start(40, 10, argv);
-    ASSERT_WAIT_FOR(s, "SIZE:40x10", 3000);
+    PtySession *s = test_pty_start(40, 10, argv);
+    ASSERT_WAIT_FOR(s, "SIZE:40x10", TEST_WAIT_MS);
     ASSERT(pty_resize(s, 60, 15) == 0, "resize");
-    ASSERT_WAIT_FOR(s, "SIZE:60x15", 3000);
+    ASSERT_WAIT_FOR(s, "SIZE:60x15", TEST_WAIT_MS);
     int cols, rows;
     pty_get_size(s, &cols, &rows);
     ASSERT(cols == 60 && rows == 15, "the screen follows the new size");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
@@ -236,7 +223,7 @@ static void test_resize_delivers_sigwinch(void) {
 
 static void test_full_screen_frame(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
-    PtySession *s = start(20, 8, argv);
+    PtySession *s = test_pty_start(20, 8, argv);
 
     const char *const expected[] = {
         "",
@@ -250,7 +237,7 @@ static void test_full_screen_frame(void) {
     };
     /* The frame is drawn in several writes: wait for the whole picture,
      * not for a word of it. */
-    ASSERT_WAIT_SCREEN(s, expected, 3000);
+    ASSERT_WAIT_SCREEN(s, expected, TEST_WAIT_MS);
 
     /* What the text cannot show: attributes and colours, cell by cell. */
     ASSERT_CELL_ATTR_EQ(s, 2, 2, PTY_ATTR_NONE);              /* border */
@@ -295,9 +282,9 @@ static void test_full_screen_frame(void) {
     ASSERT_REGION_STYLE(s, box, box_style, legend);
 
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "BYE", 3000);
+    ASSERT_WAIT_FOR(s, "BYE", TEST_WAIT_MS);
     ASSERT_SCREEN_NOT_CONTAINS(s, "Title");   /* back on the main screen */
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
@@ -305,11 +292,11 @@ static void test_full_screen_frame(void) {
 
 static void test_wait_region_times_out_with_report(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
-    PtySession *s = start(20, 8, argv);
+    PtySession *s = test_pty_start(20, 8, argv);
     PtyRegion status = PTY_REGION(6, 0, 1, 0);
     status.label = "status";
     const char *const ok[] = { "status: ok", NULL };
-    ASSERT_WAIT_REGION(s, status, ok, 3000);
+    ASSERT_WAIT_REGION(s, status, ok, TEST_WAIT_MS);
     const char *const failed[] = { "status: failed", NULL };
     char report[4096];
     ASSERT(pty_wait_region(s, &status, failed, 300, report, sizeof(report)) == 1,
@@ -323,40 +310,40 @@ static void test_wait_region_times_out_with_report(void) {
         { 0, 0, 0, 0 }
     };
     const char *const red[] = { "rrrrrrr...", NULL };
-    ASSERT_WAIT_REGION_STYLE(s, status, red, legend, 3000);
+    ASSERT_WAIT_REGION_STYLE(s, status, red, legend, TEST_WAIT_MS);
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     pty_close(s);
 }
 
 static void test_wait_exit_status(void) {
     const char *argv[] = { PTY_FIXTURE, "exit", "3", NULL };
-    PtySession *s = start(40, 5, argv);
-    ASSERT_EXIT_STATUS(s, 3, 3000);
+    PtySession *s = test_pty_start(40, 5, argv);
+    ASSERT_EXIT_STATUS(s, 3, TEST_WAIT_MS);
     ASSERT(pty_wait_exit(s, 100) == -1, "second wait finds no child");
     pty_close(s);   /* safe after the child was reaped */
 }
 
 static void test_wait_exit_drains_output(void) {
     const char *argv[] = { "sh", "-c", "echo done; exit 0", NULL };
-    PtySession *s = start(40, 5, argv);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    PtySession *s = test_pty_start(40, 5, argv);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "done");
     pty_close(s);
 }
 
 static void test_wait_exit_timeout(void) {
     const char *argv[] = { "sleep", "30", NULL };
-    PtySession *s = start(40, 5, argv);
+    PtySession *s = test_pty_start(40, 5, argv);
     ASSERT(pty_wait_exit(s, 200) == -1, "gives up instead of hanging");
     pty_close(s);   /* still the owner of the child: terminates it */
 }
 
 static void test_wait_exit_killed_by_signal(void) {
     const char *argv[] = { "sleep", "30", NULL };
-    PtySession *s = start(40, 5, argv);
+    PtySession *s = test_pty_start(40, 5, argv);
     ASSERT(pty_signal(s, SIGTERM) == 0, "signal delivered");
-    ASSERT(pty_wait_exit(s, 3000) == -1, "death by signal is not an exit status");
+    ASSERT(pty_wait_exit(s, TEST_WAIT_MS) == -1, "death by signal is not an exit status");
     ASSERT(pty_signal(s, SIGTERM) == -1, "no child left to signal");
     pty_close(s);
 }
@@ -365,7 +352,7 @@ static void test_chatty_child_does_not_deadlock(void) {
     /* More output than a PTY buffer holds: without draining while waiting,
      * the child would block writing and the wait would never return. */
     const char *argv[] = { PTY_FIXTURE, "flood", "3000", NULL };
-    PtySession *s = start(60, 10, argv);
+    PtySession *s = test_pty_start(60, 10, argv);
     ASSERT_EXIT_STATUS(s, 0, 10000);
     ASSERT_SCREEN_CONTAINS(s, "FLOOD-END");
     ASSERT_SCREEN_CONTAINS(s, "line-02999");
@@ -376,7 +363,7 @@ static void test_large_input_does_not_deadlock(void) {
     /* cat echoes while we write: the input queue and the output queue fill
      * together, and pty_send() has to read while it waits to write. */
     const char *argv[] = { "cat", NULL };
-    PtySession *s = start(80, 10, argv);
+    PtySession *s = test_pty_start(80, 10, argv);
     static char big[200 * 101 + 32];
     size_t pos = 0;
     for (int i = 0; i < 200; i++) {
@@ -403,7 +390,7 @@ static void test_query_flood_does_not_overrun_deadline(void) {
     /* A child that never reads its input and prints terminal queries: the
      * answers fill its input queue and must then be dropped, not waited for. */
     const char *argv[] = { PTY_FIXTURE, "queries", "40000", NULL };
-    PtySession *s = start(80, 24, argv);
+    PtySession *s = test_pty_start(80, 24, argv);
     long t0 = mono_ms();
     ASSERT(pty_wait_for(s, "NEVER-SHOWN", 1000) == -1, "wait times out");
     long took = mono_ms() - t0;
@@ -421,7 +408,7 @@ static void test_query_flood_does_not_overrun_deadline(void) {
  * failure. */
 static PtySession *start_spewing(const char *mode) {
     const char *argv[] = { PTY_FIXTURE, mode, NULL };
-    PtySession *s = start(80, 24, argv);
+    PtySession *s = test_pty_start(80, 24, argv);
     if (pty_wait_for(s, "spew-spew", 5000) != 0) {
         printf("  [FATAL] the %s fixture printed nothing\n", mode);
         exit(EXIT_FAILURE);
@@ -462,26 +449,27 @@ static void test_endless_output_after_child_exit_returns(void) {
     wait_for_quiet_machine("test_endless_output_after_child_exit_returns");
     PtySession *s = start_spewing("spew-orphan");
     long t0 = mono_ms();
-    ASSERT(pty_wait_exit(s, 3000) == 0, "the direct child's status is reported");
+    ASSERT(pty_wait_exit(s, TEST_WAIT_MS) == 0, "the direct child's status is reported");
     ASSERT(mono_ms() - t0 < 3000, "wait_exit returns while a grandchild writes");
     pty_close(s);
 }
 
 static void test_settle(void) {
     const char *argv[] = { "cat", NULL };
-    PtySession *s = start(40, 5, argv);
+    PtySession *s = test_pty_start(40, 5, argv);
     pty_send_str(s, "x\n");
+    ASSERT_WAIT_FOR(s, "x", TEST_WAIT_MS);
     ASSERT(pty_settle(s, 100) == 0, "settles once output stops");
     ASSERT_SCREEN_CONTAINS(s, "x");
     pty_send_key(s, PTY_KEY_CTRL_D);
-    ASSERT_EXIT_STATUS(s, 0, 3000);
+    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
     ASSERT(pty_settle(s, 50) == -1, "cannot settle a closed PTY");
     pty_close(s);
 }
 
 static void test_wait_for_child_gone(void) {
     const char *argv[] = { "echo", "only this", NULL };
-    PtySession *s = start(40, 5, argv);
+    PtySession *s = test_pty_start(40, 5, argv);
     ASSERT(pty_wait_for(s, "never printed", 5000) == -1,
            "text that never comes fails once the child is gone");
     ASSERT_SCREEN_CONTAINS(s, "only this");
@@ -496,7 +484,7 @@ static void linger_path(char *buf, size_t size, const char *tag) {
 /* The child's 300 ms is the one clock that stays: it stands for a child on
  * its way out, and a grace period is the time pty_close() gives such a child.
  * The test does not wait on it: pty_close() returns when the child exits
- * (or the 3000 ms ceiling passes), and only then the file is looked at. */
+ * (or the TEST_WAIT_MS ceiling passes), and only then the file is looked at. */
 static void test_close_grace_lets_child_finish(void) {
     wait_for_quiet_machine("test_close_grace_lets_child_finish");
     char path[512];
@@ -505,8 +493,8 @@ static void test_close_grace_lets_child_finish(void) {
     const char *argv[] = { PTY_FIXTURE, "linger", path, "300", NULL };
     PtySession *s = pty_open(40, 5);
     ASSERT(s != NULL, "pty_open");
-    pty_set_close_grace(s, 3000);
-    ASSERT(pty_run(s, argv) == 0, "pty_run");
+    pty_set_close_grace(s, TEST_WAIT_MS);
+    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
     pty_close(s);
     struct stat st;
     int exists = stat(path, &st) == 0;
@@ -526,8 +514,8 @@ static void test_close_without_grace_terminates(void) {
     unlink(fifo);
     ASSERT(mkfifo(fifo, 0600) == 0, "mkfifo");
     const char *argv[] = { PTY_FIXTURE, "await", path, fifo, NULL };
-    PtySession *s = start(40, 5, argv);
-    ASSERT_WAIT_FOR(s, "AWAIT-READY", 3000);
+    PtySession *s = test_pty_start(40, 5, argv);
+    ASSERT_WAIT_FOR(s, "AWAIT-READY", TEST_WAIT_MS);
     pty_close(s);   /* SIGTERM right away */
     int fd = open(fifo, O_WRONLY | O_NONBLOCK);
     int err = errno;
@@ -545,9 +533,9 @@ static void test_close_without_grace_terminates(void) {
 
 static void test_trace(void) {
     const char *argv[] = { "echo", "traced", NULL };
-    PtySession *s = start(40, 5, argv);
+    PtySession *s = test_pty_start(40, 5, argv);
     pty_trace_enable(1);
-    ASSERT_WAIT_FOR(s, "traced", 3000);
+    ASSERT_WAIT_FOR(s, "traced", TEST_WAIT_MS);
     pty_trace_enable(0);
     pty_close(s);
 }

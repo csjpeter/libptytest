@@ -19,7 +19,10 @@
 # that follow a declaration.  The CTest name is <category>.<name> and the
 # category is its label, so "ctest -L unit" runs one category.
 
-set(PTYTEST_TEST_TIMEOUT 120)
+# Above the 300 s all quiet-machine waits of a suite may take together
+# (TEST_QUIET_BOUND_MS) plus the largest suite alarm (100 s), so overload
+# ends as "machine overloaded" and not as a timeout.
+set(PTYTEST_TEST_TIMEOUT 480)
 
 # A command every test is run under, e.g. Valgrind (see manage.sh valgrind).
 set(PTYTEST_TEST_WRAPPER "" CACHE STRING "Command prefix for every test")
@@ -88,7 +91,7 @@ project_test_helper(pty pty-fixture pty/pty_fixture.c)
 project_test_helper(pty tiny-menu "${CMAKE_SOURCE_DIR}/examples/tiny_menu.c")
 
 project_test(pty test_session   SOURCES pty/test_session.c   LIBS ptytest)
-project_test(pty test_tiny_menu SOURCES pty/test_tiny_menu.c LIBS ptytest TIMEOUT 60)
+project_test(pty test_tiny_menu SOURCES pty/test_tiny_menu.c LIBS ptytest)
 project_test(pty test_render    SOURCES pty/test_render.c    LIBS ptytest)
 foreach(_t pty_test_session pty_test_render)
     target_compile_definitions(${_t} PRIVATE
