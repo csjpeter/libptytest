@@ -32,6 +32,18 @@ const char *pty_version(void) { return PTYTEST_VERSION_STRING; }
 
 /* ── Lifecycle ───────────────────────────────────────────────────────── */
 
+/* The grace is a positive number of milliseconds below ten minutes, all
+ * digits; anything else is refused, so that a typo is not a long wait. */
+int pty_parse_grace_ms(const char *text, int *ms) {
+    if (!text || *text < '0' || *text > '9') return -1;
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value <= 0 || value >= 600000) return -1;
+    *ms = (int)value;
+    return 0;
+}
+
 PtySession *pty_open(int cols, int rows) {
     PtySession *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
@@ -39,20 +51,23 @@ PtySession *pty_open(int cols, int rows) {
     s->child_pid = -1;
     s->cols = cols;
     s->rows = rows;
-    s->screen = pty_screen_new(cols, rows);
-    if (!s->screen) { free(s); return NULL; }
+    if (pty_width_locale_open(&s->width) != 0) { free(s); return NULL; }
+    s->screen = pty_screen_new(cols, rows, s->width);
+    if (!s->screen) {
+        pty_width_locale_close(s->width);
+        free(s);
+        return NULL;
+    }
 
     /* A coverage build of the program under test writes its .gcda files
      * during exit, and a SIGTERM landing in the middle leaves a truncated
      * file that fails the whole coverage report.  The caller's build system
      * knows whether that is the case; an environment variable lets it say
-     * so without a code change in every test. */
-    const char *grace = getenv("PTYTEST_CLOSE_GRACE_MS");
-    if (grace && *grace) {
-        char *end = NULL;
-        long ms = strtol(grace, &end, 10);
-        if (end && *end == '\0' && ms > 0 && ms < 600000) s->close_grace_ms = (int)ms;
-    }
+     * so without a code change in every test.  A malformed value is ignored:
+     * no grace, as without the variable. */
+    int grace_ms;
+    if (pty_parse_grace_ms(getenv("PTYTEST_CLOSE_GRACE_MS"), &grace_ms) == 0)
+        s->close_grace_ms = grace_ms;
     return s;
 }
 
@@ -202,11 +217,13 @@ static int reap_within(PtySession *s, int ms) {
     long deadline = pty_now_ms() + ms;
     for (;;) {
         pid_t r = waitpid(s->child_pid, &status, WNOHANG);
-        if (r == s->child_pid || (r < 0 && errno == ECHILD)) {
+        int reaped = r == s->child_pid || (r < 0 && errno == ECHILD);
+        PtyWaitStep step = pty_wait_next(pty_now_ms(), deadline, PTY_PUMP_IDLE, reaped);
+        if (step == PTY_WAIT_MATCHED) {
             s->child_pid = -1;
             return 1;
         }
-        if (pty_now_ms() >= deadline) return 0;
+        if (step != PTY_WAIT_GO_ON) return 0;
         /* Keep the PTY drained: a child blocked on a full output buffer
          * cannot reach its own exit. */
         if (s->master_fd >= 0) pty_drain(s);
@@ -241,6 +258,7 @@ void pty_close(PtySession *s) {
     }
     free(s->env);
     pty_screen_free(s->screen);
+    pty_width_locale_close(s->width);
     free(s);
 }
 
@@ -272,9 +290,26 @@ void pty_get_size(PtySession *s, int *cols, int *rows) {
 
 /* ── Input ───────────────────────────────────────────────────────────── */
 
+/* The input queue is full.  The child may itself be blocked writing output
+ * nobody reads, so read while waiting for room (when @p drain). */
+static PtyPump wait_for_room(PtySession *s, long remaining, int drain) {
+    struct pollfd pfd = { .fd = s->master_fd,
+                          .events = (short)(POLLOUT | (drain ? POLLIN : 0)) };
+    int r = poll(&pfd, 1, remaining > 50 ? 50 : (int)remaining);
+    if (r <= 0) return PTY_PUMP_IDLE;
+    if (drain && (pfd.revents & POLLIN)) {
+        pty_read_and_feed(s);
+        return PTY_PUMP_DATA;
+    }
+    if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) && !(pfd.revents & POLLOUT))
+        return PTY_PUMP_CLOSED;
+    return PTY_PUMP_IDLE;
+}
+
 static int write_all(PtySession *s, const char *bytes, size_t len, int drain) {
     if (!s || s->master_fd < 0 || (!bytes && len)) return -1;
     long deadline = pty_now_ms() + 5000;
+    PtyPump look = PTY_PUMP_IDLE;
     while (len > 0) {
         ssize_t n = write(s->master_fd, bytes, len);
         if (n > 0) {
@@ -284,17 +319,13 @@ static int write_all(PtySession *s, const char *bytes, size_t len, int drain) {
         }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && errno != EAGAIN) return -1;
-
-        /* The input queue is full.  The child may itself be blocked writing
-         * output nobody reads, so read while waiting for room. */
-        long remaining = deadline - pty_now_ms();
-        if (remaining <= 0) return -1;
-        struct pollfd pfd = { .fd = s->master_fd,
-                              .events = (short)(POLLOUT | (drain ? POLLIN : 0)) };
-        int r = poll(&pfd, 1, remaining > 50 ? 50 : (int)remaining);
-        if (r > 0 && drain && (pfd.revents & POLLIN)) pty_read_and_feed(s);
-        else if (r > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
-                 && !(pfd.revents & POLLOUT)) return -1;
+        long now = pty_now_ms();
+        PtyWaitStep step = pty_wait_next(now, deadline, look, 0);
+        if (step != PTY_WAIT_GO_ON) {
+            errno = pty_wait_errno(step);
+            return -1;
+        }
+        look = wait_for_room(s, deadline - now, drain);
     }
     return 0;
 }
@@ -462,7 +493,8 @@ char *pty_screen_text(PtySession *s, char *buf, size_t size) {
     buf[0] = '\0';
     if (!s || !s->screen) return buf;
     size_t rsize = row_buf_size(s);
-    char *row = malloc(rsize);
+    /* Zeroed: the truncation below looks one byte past a short row's text. */
+    char *row = calloc(rsize, 1);
     if (!row) return buf;
     size_t pos = 0;
     for (int r = 0; r < s->rows; r++) {

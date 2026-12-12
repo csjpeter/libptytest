@@ -110,9 +110,12 @@ endif()
 # ---------------------------------------------------------------------------
 set(PTYTEST_SOURCES
     src/pty_compare.c
+    src/pty_evidence.c
     src/pty_screen.c
     src/pty_session.c
-    src/pty_sync.c)
+    src/pty_sync.c
+    src/pty_wait.c
+    src/pty_width.c)
 
 set(PTYTEST_PUBLIC_HEADERS
     include/ptytest.h

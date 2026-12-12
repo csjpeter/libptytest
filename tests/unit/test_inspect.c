@@ -752,21 +752,37 @@ static void test_run_rejects_bad_arguments(void) {
     pty_close(s);
 }
 
+/* The one environment case: pty_open() reads the variable. */
 static void test_close_grace_from_environment(void) {
     setenv("PTYTEST_CLOSE_GRACE_MS", "250", 1);
     PtySession *s = term(5, 2);
+    unsetenv("PTYTEST_CLOSE_GRACE_MS");
     ASSERT(s->close_grace_ms == 250, "grace read from the environment");
     pty_set_close_grace(s, -5);
     ASSERT(s->close_grace_ms == 0, "negative grace means none");
     pty_set_close_grace(s, 40);
     ASSERT(s->close_grace_ms == 40, "explicit grace");
     pty_close(s);
-    setenv("PTYTEST_CLOSE_GRACE_MS", "12abc", 1);
-    s = term(5, 2);
-    ASSERT(s->close_grace_ms == 0, "malformed value is ignored");
-    pty_close(s);
-    unsetenv("PTYTEST_CLOSE_GRACE_MS");
     pty_set_close_grace(NULL, 10);
+}
+
+/* The parse of the value is a pure function: a table, no environment. */
+static void test_parse_grace_ms(void) {
+    static const struct { const char *text; int rc, ms; } cases[] = {
+        { "250", 0, 250 }, { "1", 0, 1 }, { "599999", 0, 599999 },
+        { NULL, -1, 7 }, { "", -1, 7 }, { "0", -1, 7 }, { "600000", -1, 7 },
+        { "-5", -1, 7 }, { "12abc", -1, 7 }, { " 250", -1, 7 }, { "250 ", -1, 7 },
+        { "+250", -1, 7 }, { "99999999999999999999", -1, 7 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int ms = 7;   /* untouched on a refusal */
+        int rc = pty_parse_grace_ms(cases[i].text, &ms);
+        if (rc != cases[i].rc || ms != cases[i].ms)
+            printf("  \"%s\": rc %d ms %d, expected rc %d ms %d\n",
+                   cases[i].text ? cases[i].text : "(null)", rc, ms,
+                   cases[i].rc, cases[i].ms);
+        ASSERT(rc == cases[i].rc && ms == cases[i].ms, "the parse of the table");
+    }
 }
 
 static void test_version(void) {
@@ -811,6 +827,15 @@ static void fail_screen_eq(void) {
     ASSERT_SCREEN_EQ(g_s, expected);
 }
 
+/* WAIT_FOR's message names its reason; the macro writes to PTY_ASSERT_OUT
+ * where it is expanded, so this one helper writes into a capture. */
+static FILE *g_capture;
+#undef PTY_ASSERT_OUT
+#define PTY_ASSERT_OUT g_capture
+static void fail_wait_for_captured(void) { ASSERT_WAIT_FOR(g_s, "zzz", 10); }
+#undef PTY_ASSERT_OUT
+#define PTY_ASSERT_OUT stdout
+
 static void test_assertions_can_fail_body(void);
 
 static int must_fail(void (*fn)(void)) {
@@ -848,7 +873,17 @@ static void test_assertions_can_fail_body(void) {
     ASSERT(must_fail(fail_cell_fg), "CELL_FG fails");
     ASSERT(must_fail(fail_cell_bg), "CELL_BG fails");
     ASSERT(must_fail(fail_cursor), "CURSOR fails");
-    ASSERT(must_fail(fail_wait_for), "WAIT_FOR fails on timeout");
+    ASSERT(must_fail(fail_wait_for), "WAIT_FOR fails");
+    char *said = NULL;
+    size_t said_len = 0;
+    g_capture = open_memstream(&said, &said_len);
+    ASSERT(g_capture != NULL, "open_memstream");
+    int wait_failed = must_fail(fail_wait_for_captured);
+    fclose(g_capture);
+    ASSERT(wait_failed, "WAIT_FOR fails without a child");
+    ASSERT_HAS(said, "failed: the child closed the terminal",
+               "a session without a child reads as closed, not as slow");
+    free(said);
     ASSERT(must_fail(fail_exit_status), "EXIT_STATUS fails without a child");
     ASSERT(must_fail(fail_screen_eq), "SCREEN_EQ fails on one changed cell");
     ASSERT(must_fail(fail_wait_screen), "WAIT_SCREEN fails on a timeout");
@@ -887,6 +922,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_setenv_validation),
         TEST_CASE(test_run_rejects_bad_arguments),
         TEST_CASE(test_close_grace_from_environment),
+        TEST_CASE(test_parse_grace_ms),
         TEST_CASE(test_version),
         TEST_CASE(test_assertions_can_fail),
     };

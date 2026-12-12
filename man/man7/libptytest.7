@@ -231,8 +231,13 @@ ESC) shown as U+FFFD, as xterm does.
 No cell ever holds a control byte.
 Character width comes from the C library's
 .BR wcwidth (3)
-in a UTF-8 locale, the function the program under test most likely uses:
+in a UTF-8 locale (C.UTF-8, else en_US.UTF-8, looked up once by
+.BR pty_open (3)),
+the function the program under test most likely uses:
 wide characters take two cells, combining marks join the preceding cell.
+On a host with neither locale a built-in table is used instead; it knows
+fewer wide characters (U+1F680, for one, is narrow by it), so the expected
+screens of such a host may differ.
 Deferred wrap at the right margin behaves as on a real terminal: the
 cursor stays in the last column until the next printable character, and
 SGR does not cancel it.

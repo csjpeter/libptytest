@@ -64,6 +64,28 @@ the PTY without satisfying it, or for invalid arguments.
 .BR pty_settle ()
 returns 0 when the output paused, \-1 if the child closed the PTY, if
 there is no child, or if the output did not pause within 30 seconds.
+.SH ERRORS
+A \-1 of
+.BR pty_wait_for (),
+.BR pty_wait_until ()
+and
+.BR pty_settle ()
+sets
+.I errno
+to the reason, so that a crashed child does not read as a slow one:
+.TP
+.B ETIMEDOUT
+The time ran out before the condition held.
+.TP
+.B EPIPE
+The child closed the PTY (it exited or crashed) before the condition held,
+or the session has no child.
+.TP
+.B EINVAL
+.I s
+or
+.I pred
+is NULL.
 .PP
 .BR pty_drain ()
 returns the number of bytes processed.

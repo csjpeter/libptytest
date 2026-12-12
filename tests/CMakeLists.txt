@@ -79,8 +79,10 @@ project_test(unit test_quiet   SOURCES unit/test_quiet.c)
 target_include_directories(unit_test_quiet PRIVATE "${CMAKE_SOURCE_DIR}/include")
 project_test(unit test_screen  SOURCES unit/test_screen.c  LIBS ptytest_static)
 project_test(unit test_inspect SOURCES unit/test_inspect.c LIBS ptytest_static)
+project_test(unit test_wait    SOURCES unit/test_wait.c    LIBS ptytest_static)
 target_include_directories(unit_test_screen  PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_include_directories(unit_test_inspect PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(unit_test_wait    PRIVATE "${CMAKE_SOURCE_DIR}/src")
 
 # --- pty: real programs through a real pseudo-terminal ---------------------
 # Linked against the shared library, through the public interface only:

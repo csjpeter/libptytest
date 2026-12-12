@@ -319,13 +319,18 @@ static inline void pty_assert_print_report_(const char *report) {
     PTY_ASSERT_COMPARED_(s, &_reg, "awaited style"); \
 } while (0)
 
-/** @brief Assert that pty_wait_for succeeds within the timeout. */
+/** @brief Assert that pty_wait_for succeeds within the timeout.  The
+ *  message says why it did not: the time ran out, or the child closed the
+ *  terminal first (a crash does not read as a slow program). */
 #define ASSERT_WAIT_FOR(s, text, timeout_ms) do { \
     g_tests_run++; \
     if (pty_wait_for(s, text, timeout_ms) != 0) { \
+        int _e = errno; \
         PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
-                           "wait_for(\"%s\", %d ms) timed out; screen was:", \
-                           text, (int)(timeout_ms)); \
+                           "wait_for(\"%s\", %d ms) %s; screen was:", \
+                           text, (int)(timeout_ms), \
+                           _e == EPIPE ? "failed: the child closed the terminal" \
+                                       : "timed out"); \
         pty_screen_dump(s, PTY_ASSERT_OUT); \
         return; \
     } \

@@ -18,44 +18,41 @@
 #define _XOPEN_SOURCE 700
 
 #include "pty_internal.h"
-#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
 
 /* ── Character width ─────────────────────────────────────────────────── */
 
 /* The program under test measures its strings with the C library's
- * wcwidth() in a UTF-8 locale; using the same function here is what makes
- * the emulator agree with it column for column.  A locale object is used
- * instead of setlocale() so the test process's own locale is not touched. */
-static locale_t g_utf8_loc = (locale_t)0;
-static int      g_loc_tried = 0;
+ * wcwidth() in a UTF-8 locale.  The emulator does not reach for the host's
+ * locales itself: the width is an input, a port the session gives the screen
+ * (pty_width.c picks the locale at the edge).  This table is the pure
+ * fallback, used when no port is given or the host has no UTF-8 locale. */
+static const struct { uint32_t first, last; uint8_t width; } width_table[] = {
+    { 0x0300,  0x036F,  0 },   /* combining diacritical marks */
+    { 0x1100,  0x115F,  2 },   /* Hangul Jamo leading consonants */
+    { 0x2E80,  0xA4CF,  2 },   /* CJK radicals .. Yi */
+    { 0xAC00,  0xD7A3,  2 },   /* Hangul syllables */
+    { 0xF900,  0xFAFF,  2 },   /* CJK compatibility ideographs */
+    { 0xFF00,  0xFF60,  2 },   /* full-width forms */
+    { 0xFFE0,  0xFFE6,  2 },   /* full-width signs */
+    { 0x1F300, 0x1F64F, 2 },   /* pictographs, emoticons */
+    { 0x20000, 0x3FFFD, 2 },   /* CJK extension planes */
+};
 
-int pty_char_width(uint32_t cp) {
-    if (cp < 0x7F) return 1;
-    if (!g_loc_tried) {
-        g_loc_tried = 1;
-        g_utf8_loc = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
-        if (!g_utf8_loc)
-            g_utf8_loc = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", (locale_t)0);
+int pty_char_width_table(uint32_t cp) {
+    for (size_t i = 0; i < sizeof(width_table) / sizeof(width_table[0]); i++) {
+        if (cp >= width_table[i].first && cp <= width_table[i].last)
+            return width_table[i].width;
     }
-    if (g_utf8_loc) {
-        locale_t old = uselocale(g_utf8_loc);
-        int w = wcwidth((wchar_t)cp);
-        uselocale(old);
-        if (w < 0) return 1;   /* unassigned or control: occupy one cell */
-        return w > 2 ? 2 : w;
-    }
-    /* No UTF-8 locale on this machine: a minimal fallback. */
-    if (cp >= 0x0300 && cp <= 0x036F) return 0;
-    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) ||
-        (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
-        (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) ||
-        (cp >= 0x1F300 && cp <= 0x1F64F) || (cp >= 0x20000 && cp <= 0x3FFFD))
-        return 2;
     return 1;
+}
+
+int pty_screen_char_width(const PtyScreen *scr, uint32_t cp) {
+    if (cp < 0x7F) return 1;
+    if (!scr->width.char_width) return pty_char_width_table(cp);
+    return scr->width.char_width(scr->width.ctx, cp);
 }
 
 static size_t utf8_encode(uint32_t cp, char out[4]) {
@@ -292,12 +289,13 @@ static void full_reset(PtyScreen *scr) {
     scr->last_cp = ' ';
 }
 
-PtyScreen *pty_screen_new(int cols, int rows) {
+PtyScreen *pty_screen_new(int cols, int rows, PtyWidthPort width) {
     if (cols <= 0 || rows <= 0 || cols > 4096 || rows > 4096) return NULL;
     PtyScreen *scr = calloc(1, sizeof(*scr));
     if (!scr) return NULL;
     scr->cols = cols;
     scr->rows = rows;
+    scr->width = width;
     scr->main_cells = calloc((size_t)cols * (size_t)rows, sizeof(PtyCell));
     scr->alt_cells  = calloc((size_t)cols * (size_t)rows, sizeof(PtyCell));
     scr->tabs       = calloc((size_t)cols, 1);
@@ -368,7 +366,7 @@ static void put_char(PtyScreen *scr, uint32_t cp) {
     int graphics = scr->shift_out ? scr->g1_graphics : scr->g0_graphics;
     if (graphics && cp >= 0x5F && cp <= 0x7E) cp = dec_graphics[cp - 0x5F];
 
-    int w = pty_char_width(cp);
+    int w = pty_screen_char_width(scr, cp);
 
     if (w == 0) {
         /* Combining mark: belongs to the character before the cursor. */

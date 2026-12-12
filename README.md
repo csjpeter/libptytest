@@ -128,8 +128,11 @@ overview) and one page per function group.
 include/        ptytest.h, pty_assert.h          (public)
 src/            pty_session.c  PTY, child, input, inspection
                 pty_compare.c  region/style comparison, explaining reports
+                pty_evidence.c the evidence files of a failed assertion
                 pty_sync.c     reading, waiting
+                pty_wait.c     the decision of every wait (pure)
                 pty_screen.c   terminal emulator
+                pty_width.c    character width from the host's UTF-8 locale
                 pty_internal.h
 man/            man3/*.3, man7/libptytest.7
 tests/unit/     emulator and inspection API, in-process
