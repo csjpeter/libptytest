@@ -907,6 +907,9 @@ void pty_screen_dump_ansi(PtySession *s, FILE *fp) {
 
 /* ── Waiting for a picture ───────────────────────────────────────────── */
 
+/* The comparison decides when the picture matches; the session's wait port
+ * (pty_sync.c, the edge) pumps the PTY and keeps the clock. */
+
 typedef struct {
     const PtyRegion   *reg;
     const char *const *expected;
@@ -926,7 +929,7 @@ int pty_wait_region(PtySession *s, const PtyRegion *reg,
                     const char *const expected[], int timeout_ms,
                     char *report, size_t report_size) {
     RegionWait w = { reg, expected, NULL };
-    pty_wait_until(s, region_matches, &w, timeout_ms);
+    s->wait_until(s, region_matches, &w, timeout_ms);
     return pty_region_compare(s, reg, expected, report, report_size);
 }
 
@@ -939,6 +942,6 @@ int pty_wait_region_style(PtySession *s, const PtyRegion *reg,
         if (report && report_size) report[0] = '\0';
         return -1;
     }
-    pty_wait_until(s, region_matches, &w, timeout_ms);
+    s->wait_until(s, region_matches, &w, timeout_ms);
     return pty_region_compare_style(s, reg, expected, legend, report, report_size);
 }

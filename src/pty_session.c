@@ -51,6 +51,7 @@ PtySession *pty_open(int cols, int rows) {
     s->child_pid = -1;
     s->cols = cols;
     s->rows = rows;
+    s->wait_until = pty_wait_until;
     if (pty_width_locale_open(&s->width) != 0) { free(s); return NULL; }
     s->screen = pty_screen_new(cols, rows, s->width);
     if (!s->screen) {

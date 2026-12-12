@@ -145,6 +145,10 @@ struct PtySession {
     int        cols, rows;
     int        close_grace_ms;
     PtyWidthPort width;   /**< owned: closed after the screen is freed */
+    /** The wait port: pumps the PTY until @p pred holds or @p timeout_ms
+     *  passes (pty_wait_until() of pty_sync.c, set by pty_open()).  The
+     *  comparison waits only through it, so it reaches no poll or clock. */
+    int (*wait_until)(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms);
     PtyScreen *screen;
     PtyEnvVar *env;
     size_t     env_count;

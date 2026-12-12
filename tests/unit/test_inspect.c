@@ -374,6 +374,54 @@ static void test_style_compare(void) {
     pty_close(s);
 }
 
+/* ── The wait port: the comparison waits only through the session's port ── */
+
+typedef struct {
+    int calls;
+    int timeout_ms;
+    int before;   /* the predicate on the screen as it was */
+    int after;    /* the predicate after the fake port fed "done" */
+} FakeWait;
+
+static FakeWait g_fake_wait;
+
+/* A wait port with no PTY and no clock: it looks once, "receives" output,
+ * looks again, and returns what the predicate said. */
+static int fake_wait_until(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms) {
+    g_fake_wait.calls++;
+    g_fake_wait.timeout_ms = timeout_ms;
+    g_fake_wait.before = pred(s, ctx);
+    feed(s, "\rdone ");
+    g_fake_wait.after = pred(s, ctx);
+    return g_fake_wait.after ? 0 : -1;
+}
+
+static void test_wait_region_through_port(void) {
+    PtySession *s = term(10, 2);
+    feed(s, "ready");
+    s->wait_until = fake_wait_until;
+    memset(&g_fake_wait, 0, sizeof(g_fake_wait));
+    const char *const done[] = { "done", NULL };
+    char report[2048];
+    ASSERT(pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), done, 1234, report,
+                           sizeof(report)) == 0, "the text wait matches what the port fed");
+    ASSERT(g_fake_wait.calls == 1, "the text wait goes through the port once");
+    ASSERT(g_fake_wait.timeout_ms == 1234, "the port gets the caller's timeout");
+    ASSERT(g_fake_wait.before == 0 && g_fake_wait.after == 1,
+           "the predicate is the comparison: no match before, a match after");
+    static const PtyStyleKey plain[] = { { '.', 0, 0, 0 }, { 0, 0, 0, 0 } };
+    const char *const st[] = { "....", NULL };
+    memset(&g_fake_wait, 0, sizeof(g_fake_wait));
+    ASSERT(pty_wait_region_style(s, &PTY_REGION(0, 0, 1, 4), st, plain, 77, NULL, 0) == 0,
+           "the style wait matches");
+    ASSERT(g_fake_wait.calls == 1 && g_fake_wait.timeout_ms == 77,
+           "the style wait goes through the port with its timeout");
+    memset(&g_fake_wait, 0, sizeof(g_fake_wait));
+    ASSERT(pty_wait_region_style(s, NULL, st, NULL, 77, NULL, 0) == -1 && g_fake_wait.calls == 0,
+           "no legend: no wait at all");
+    pty_close(s);
+}
+
 /* ── Waiting for a picture (no child: the screen is already final) ──── */
 
 static void test_wait_region_without_child(void) {
@@ -908,6 +956,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_report_moved_block),
         TEST_CASE(test_report_context_gap),
         TEST_CASE(test_style_compare),
+        TEST_CASE(test_wait_region_through_port),
         TEST_CASE(test_wait_region_without_child),
         TEST_CASE(test_save_evidence),
         TEST_CASE(test_evidence_refuses_symlinks_and_open_dirs),
