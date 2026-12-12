@@ -46,7 +46,8 @@ and returns from the calling function, which must therefore return
 \fIcond\fP is true; \fBASSERT\fP is not redefined if it exists
 .TP
 .B ASSERT_WAIT_FOR
-\fBpty_wait_for\fP(3) succeeds
+\fBpty_wait_for\fP(3) succeeds; the message says "timed out", or "failed:
+the child closed the terminal" when the child exited first
 .TP
 .B ASSERT_SCREEN_EQ
 \fBpty_region_compare\fP(3) finds no difference

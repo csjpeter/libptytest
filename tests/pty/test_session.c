@@ -62,6 +62,33 @@ static void test_missing_program_fails_at_run(void) {
     ASSERT(e == ENOENT, "with the exec errno");
 }
 
+/* A child that exits at once: the wait ends on the closed terminal and says
+ * so (EPIPE), instead of reading as a slow program (ETIMEDOUT). */
+static void test_wait_reports_closed_terminal(void) {
+    const char *argv[] = { "true", NULL };
+    PtySession *s = test_pty_start(20, 3, argv);
+    errno = 0;
+    int rc = pty_wait_for(s, "never printed", TEST_WAIT_MS);
+    int e = errno;
+    pty_close(s);
+    ASSERT(rc == -1, "the text never comes");
+    if (e != EPIPE) printf("  errno %d (%s), expected EPIPE\n", e, strerror(e));
+    ASSERT(e == EPIPE, "the reason is the closed terminal, not the time");
+}
+
+/* A child that lives and prints nothing: the time runs out. */
+static void test_wait_reports_timeout(void) {
+    const char *argv[] = { "cat", NULL };
+    PtySession *s = test_pty_start(20, 3, argv);
+    errno = 0;
+    int rc = pty_wait_for(s, "never printed", 50);
+    int e = errno;
+    pty_close(s);
+    ASSERT(rc == -1, "the text never comes");
+    if (e != ETIMEDOUT) printf("  errno %d (%s), expected ETIMEDOUT\n", e, strerror(e));
+    ASSERT(e == ETIMEDOUT, "the reason is the time");
+}
+
 static void test_run_twice_is_refused(void) {
     const char *argv[] = { "cat", NULL };
     PtySession *s = test_pty_start(20, 5, argv);
@@ -545,6 +572,8 @@ int main(int argc, char **argv) {
         TEST_CASE(test_echo),
         TEST_CASE(test_cat_interactive),
         TEST_CASE(test_missing_program_fails_at_run),
+        TEST_CASE(test_wait_reports_closed_terminal),
+        TEST_CASE(test_wait_reports_timeout),
         TEST_CASE(test_run_twice_is_refused),
         TEST_CASE(test_later_child_has_no_earlier_master),
         TEST_CASE(test_default_environment),

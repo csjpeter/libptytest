@@ -45,10 +45,24 @@ typedef enum {
 #define PTY_CSI_MAX_PARAMS 32
 #define PTY_RESP_MAX       256
 
+/* ── Character width: a port ─────────────────────────────────────────── */
+
+/**
+ * The display width of a code point, as the program under test measures it:
+ * 0 (combining), 1 or 2.  The emulator and the comparison only call it; the
+ * edge (pty_width.c) implements it from the host's UTF-8 locale.  A port
+ * whose char_width is NULL means the pure table, pty_char_width_table().
+ */
+typedef struct {
+    int  (*char_width)(void *ctx, uint32_t cp);
+    void  *ctx;
+} PtyWidthPort;
+
 /* ── Virtual screen buffer ───────────────────────────────────────────── */
 
 typedef struct PtyScreen {
     int      cols, rows;
+    PtyWidthPort width;         /**< how wide a code point is; not owned */
     int      cur_row, cur_col;
     int      cur_attr;          /**< Current SGR attribute state */
     int32_t  cur_fg, cur_bg;    /**< Current colours */
@@ -98,14 +112,25 @@ typedef struct PtyScreen {
     size_t   resp_len;
 } PtyScreen;
 
-PtyScreen  *pty_screen_new(int cols, int rows);
+/** A blank screen; @p width is kept, not owned (its owner outlives it). */
+PtyScreen  *pty_screen_new(int cols, int rows, PtyWidthPort width);
 void        pty_screen_free(PtyScreen *scr);
 void        pty_screen_feed(PtyScreen *scr, const char *data, size_t len);
 int         pty_screen_resize(PtyScreen *scr, int cols, int rows);
 PtyCell    *pty_screen_cell(PtyScreen *scr, int row, int col);
 
-/** Display width of a code point: 0 (combining), 1 or 2. */
-int         pty_char_width(uint32_t cp);
+/** Display width of a code point on this screen: 0, 1 or 2 (ASCII is 1). */
+int         pty_screen_char_width(const PtyScreen *scr, uint32_t cp);
+
+/** The fallback width without a locale: a pure table, 0, 1 or 2. */
+int         pty_char_width_table(uint32_t cp);
+
+/** The edge: fills @p port from the host's UTF-8 locale (C.UTF-8, else
+ *  en_US.UTF-8), or with the table port (char_width NULL) when the host has
+ *  none.  @return 0, or -1 when out of memory.  Release it with
+ *  pty_width_locale_close(). */
+int          pty_width_locale_open(PtyWidthPort *port);
+void         pty_width_locale_close(PtyWidthPort port);
 
 /* ── PTY session ─────────────────────────────────────────────────────── */
 
@@ -119,10 +144,44 @@ struct PtySession {
     pid_t      child_pid;
     int        cols, rows;
     int        close_grace_ms;
+    PtyWidthPort width;   /**< owned: closed after the screen is freed */
+    /** The wait port: pumps the PTY until @p pred holds or @p timeout_ms
+     *  passes (pty_wait_until() of pty_sync.c, set by pty_open()).  The
+     *  comparison waits only through it, so it reaches no poll or clock. */
+    int (*wait_until)(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms);
     PtyScreen *screen;
     PtyEnvVar *env;
     size_t     env_count;
 };
+
+/** Parses the value of PTYTEST_CLOSE_GRACE_MS: decimal digits, 1 to
+ *  599999.  @return 0 with @p ms set; -1 (ms untouched) for NULL, "" or any
+ *  other text. */
+int  pty_parse_grace_ms(const char *text, int *ms);
+
+/* ── The decision of a wait (pty_wait.c, pure) ───────────────────────── */
+
+/** What one look at the PTY gave. */
+typedef enum {
+    PTY_PUMP_CLOSED = -1,   /**< the child closed the PTY (EOF, EIO, hang-up) */
+    PTY_PUMP_IDLE   = 0,    /**< nothing arrived within the slice */
+    PTY_PUMP_DATA   = 1,    /**< output was processed (or the wait was interrupted) */
+} PtyPump;
+
+/** What a wait loop does next, and why it stops. */
+typedef enum {
+    PTY_WAIT_GO_ON = 0,     /**< look again */
+    PTY_WAIT_MATCHED,       /**< the condition holds */
+    PTY_WAIT_TIMED_OUT,     /**< the deadline passed first */
+    PTY_WAIT_CLOSED,        /**< the child closed the PTY first */
+} PtyWaitStep;
+
+/** The decision after one look: matched wins, then a closed PTY, then the
+ *  deadline (@p now_ms >= @p deadline_ms); otherwise go on.  Pure. */
+PtyWaitStep pty_wait_next(long now_ms, long deadline_ms, PtyPump pump, int matched);
+
+/** The errno a failed wait reports: ETIMEDOUT, EPIPE; 0 for the others. */
+int         pty_wait_errno(PtyWaitStep step);
 
 /** Reads once from the master and feeds the screen.
  *  @return bytes read, 0 on EOF/EIO, -2 when nothing is available. */

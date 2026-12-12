@@ -58,6 +58,8 @@ Tests are declared one per line in `tests/CMakeLists.txt` as
 - `src/pty_compare.c` — region text/style comparison and the explaining report.
   A new kind of difference gets a note there, a unit test in
   `tests/unit/test_inspect.c`, and a line in `pty_region_compare.3`.
+  It reaches no poll, clock or file: `pty_wait_region*` wait through the
+  session's wait port (`s->wait_until`, set to `pty_wait_until` by `pty_open`).
 - The shared library exports only `PTYTEST_API` symbols (hidden visibility);
   unit tests link the static library to reach `pty_internal.h`.
 

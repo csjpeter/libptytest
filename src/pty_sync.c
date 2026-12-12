@@ -92,17 +92,17 @@ int pty_drain(PtySession *s) {
     long deadline = start + PTY_DRAIN_LATE_MS;
     for (;;) {
         int n = pty_read_and_feed(s);
+        long now = pty_now_ms();
         if (n > 0) {
             total += n;
-            if (pty_now_ms() - start >= PTY_DRAIN_LIMIT_MS) return total;
+            if (now - start >= PTY_DRAIN_LIMIT_MS) return total;
             continue;
         }
-        if (n != -2) return total;  /* EIO/EOF: slave closed and buffer empty */
-        if (total > 0) return total;
-        long remaining = deadline - pty_now_ms();
-        if (remaining <= 0) return total;
+        /* EIO/EOF: slave closed and buffer empty; data read: done. */
+        PtyPump look = n == -2 ? PTY_PUMP_IDLE : PTY_PUMP_CLOSED;
+        if (pty_wait_next(now, deadline, look, total > 0) != PTY_WAIT_GO_ON) return total;
         struct pollfd pfd = { .fd = s->master_fd, .events = POLLIN };
-        int r = poll(&pfd, 1, (int)remaining);
+        int r = poll(&pfd, 1, (int)(deadline - now));
         if (r < 0 && errno != EINTR) return total;
         /* POLLHUP without POLLIN returns at once and says nothing about
          * late data: look again in 1 ms steps instead of spinning. */
@@ -110,45 +110,54 @@ int pty_drain(PtySession *s) {
     }
 }
 
-/* Waits up to @p timeout_ms for output and processes it.
- * @return 1 when there was something to process (or the wait was
- *         interrupted), 0 on timeout, -1 when the child closed the PTY. */
-static int pump(PtySession *s, int timeout_ms) {
+/* Waits up to @p timeout_ms for output and processes it.  An interrupted
+ * wait counts as data: the caller looks at its condition again. */
+static PtyPump pump(PtySession *s, int timeout_ms) {
     struct pollfd pfd = { .fd = s->master_fd, .events = POLLIN };
     int ret = poll(&pfd, 1, timeout_ms);
-    if (ret == 0) return 0;
-    if (ret < 0) return errno == EINTR ? 1 : -1;
+    if (ret == 0) return PTY_PUMP_IDLE;
+    if (ret < 0) return errno == EINTR ? PTY_PUMP_DATA : PTY_PUMP_CLOSED;
     if (pfd.revents & POLLIN) {
         int n = pty_read_and_feed(s);
-        if (n > 0 || n == -2) return 1;
-        return -1;
+        return n > 0 || n == -2 ? PTY_PUMP_DATA : PTY_PUMP_CLOSED;
     }
     /* POLLHUP/POLLERR without POLLIN: pick up anything still buffered. */
-    return pty_drain(s) > 0 ? 1 : -1;
+    return pty_drain(s) > 0 ? PTY_PUMP_DATA : PTY_PUMP_CLOSED;
 }
 
 /* ── Synchronisation ─────────────────────────────────────────────────── */
 
-int pty_wait_until(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms) {
-    if (!s || !pred) return -1;
-    if (pred(s, ctx)) return 0;
-    if (s->master_fd < 0) return -1;
+/* The child is gone; one more drain in case the kernel delivered data after
+ * the hangup.  The pause stays: after POLLHUP no event announces late data,
+ * so a poll() would return at once and there is no condition to wait on. */
+static int late_output_matches(PtySession *s, PtyPredicate pred, void *ctx) {
+    usleep(10000);
+    pty_drain(s);
+    return pred(s, ctx);
+}
 
+int pty_wait_until(PtySession *s, PtyPredicate pred, void *ctx, int timeout_ms) {
+    if (!s || !pred) {
+        errno = EINVAL;
+        return -1;
+    }
     long deadline = pty_now_ms() + timeout_ms;
+    PtyPump look = s->master_fd < 0 ? PTY_PUMP_CLOSED : PTY_PUMP_DATA;
+    int matched = pred(s, ctx);
     for (;;) {
-        long remaining = deadline - pty_now_ms();
-        if (remaining <= 0) return -1;
-        int r = pump(s, (int)remaining);
-        if (pred(s, ctx)) return 0;
-        if (r < 0) {
-            /* The child is gone; one more drain in case the kernel delivered
-             * data after the hangup.  The pause stays: after POLLHUP no
-             * event announces late data, so a poll() would return at once
-             * and there is no condition to wait on. */
-            usleep(10000);
-            pty_drain(s);
-            return pred(s, ctx) ? 0 : -1;
+        long now = pty_now_ms();
+        PtyWaitStep step = pty_wait_next(now, deadline, look, matched);
+        if (step == PTY_WAIT_GO_ON) {
+            look = pump(s, (int)(deadline - now));
+            matched = pred(s, ctx);
+            continue;
         }
+        if (step == PTY_WAIT_CLOSED && s->master_fd >= 0 &&
+            late_output_matches(s, pred, ctx))
+            step = PTY_WAIT_MATCHED;
+        if (step == PTY_WAIT_MATCHED) return 0;
+        errno = pty_wait_errno(step);
+        return -1;
     }
 }
 
@@ -157,7 +166,10 @@ static int contains_pred(PtySession *s, void *ctx) {
 }
 
 int pty_wait_for(PtySession *s, const char *text, int timeout_ms) {
-    if (!text) return -1;
+    if (!text) {
+        errno = EINVAL;
+        return -1;
+    }
     return pty_wait_until(s, contains_pred, (void *)text, timeout_ms);
 }
 
@@ -170,36 +182,48 @@ int pty_wait_exit(PtySession *s, int timeout_ms) {
     for (;;) {
         int status = 0;
         pid_t r = waitpid(s->child_pid, &status, WNOHANG);
-        if (r == s->child_pid) {
+        if (r < 0 && errno != EINTR) { s->child_pid = -1; return -1; }
+        long now = pty_now_ms();
+        /* A closed PTY does not end this wait: the child may still run. */
+        PtyWaitStep step = pty_wait_next(now, deadline, PTY_PUMP_IDLE, r == s->child_pid);
+        if (step == PTY_WAIT_MATCHED) {
             /* Clear the pid now that it is reaped: pty_close() must never
              * signal a pid the kernel may have already reassigned. */
             s->child_pid = -1;
             pty_drain(s);   /* pick up whatever it printed on the way out */
             return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         }
-        if (r < 0 && errno != EINTR) { s->child_pid = -1; return -1; }
-
-        long remaining = deadline - pty_now_ms();
-        if (remaining <= 0) return -1;
+        if (step != PTY_WAIT_GO_ON) {
+            errno = pty_wait_errno(step);
+            return -1;
+        }
         /* Wait in slices: the child exiting does not wake poll() on the
          * master in every case, so waitpid has to be re-checked. */
-        int slice = remaining > 20 ? 20 : (int)remaining;
+        int slice = deadline - now > 20 ? 20 : (int)(deadline - now);
         if (hung_up) {
             usleep((useconds_t)slice * 1000);
-        } else if (pump(s, slice) < 0) {
+        } else if (pump(s, slice) == PTY_PUMP_CLOSED) {
             hung_up = 1;
         }
     }
 }
 
 int pty_settle(PtySession *s, int quiet_ms) {
-    if (!s || s->master_fd < 0) return -1;
+    if (!s || s->master_fd < 0) {
+        errno = s ? EPIPE : EINVAL;   /* no child: nothing will ever settle */
+        return -1;
+    }
     /* A child that never stops writing must fail the wait, not hang it. */
     long deadline = pty_now_ms() + PTY_SETTLE_LIMIT_MS;
     for (;;) {
-        if (pty_now_ms() > deadline) return -1;
-        int r = pump(s, quiet_ms);
-        if (r == 0) return 0;   /* quiet period elapsed: settled */
-        if (r < 0) return -1;   /* the child closed the PTY */
+        PtyPump look = pump(s, quiet_ms);
+        /* Settled: a whole quiet period passed with nothing to read. */
+        PtyWaitStep step = pty_wait_next(pty_now_ms(), deadline, look,
+                                         look == PTY_PUMP_IDLE);
+        if (step == PTY_WAIT_MATCHED) return 0;
+        if (step != PTY_WAIT_GO_ON) {
+            errno = pty_wait_errno(step);
+            return -1;
+        }
     }
 }

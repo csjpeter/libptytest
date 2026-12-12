@@ -542,11 +542,80 @@ static void test_combining_characters(void) {
     pty_close(s);
 }
 
+/* The width the session's port gives: wcwidth() in the host's UTF-8 locale. */
 static void test_char_width(void) {
-    ASSERT(pty_char_width('A') == 1, "ASCII is narrow");
-    ASSERT(pty_char_width(0x65E5) == 2, "CJK is wide");
-    ASSERT(pty_char_width(0x0301) == 0, "combining acute is zero width");
-    ASSERT(pty_char_width(0x00E9) == 1, "Latin-1 is narrow");
+    PtySession *s = term(4, 1);
+    ASSERT(pty_screen_char_width(s->screen, 'A') == 1, "ASCII is narrow");
+    ASSERT(pty_screen_char_width(s->screen, 0x65E5) == 2, "CJK is wide");
+    ASSERT(pty_screen_char_width(s->screen, 0x0301) == 0, "combining acute is zero width");
+    ASSERT(pty_screen_char_width(s->screen, 0x00E9) == 1, "Latin-1 is narrow");
+    pty_close(s);
+}
+
+/* The agent image and every Debian host have C.UTF-8: the port is the
+ * locale's, and it differs from the table where wcwidth() knows better. */
+static void test_width_locale_port(void) {
+    PtyWidthPort port;
+    ASSERT(pty_width_locale_open(&port) == 0, "the port opens");
+    ASSERT(port.char_width != NULL, "a UTF-8 locale was found, not the table");
+    int rocket = port.char_width(port.ctx, 0x1F680);
+    int ideograph = port.char_width(port.ctx, 0x65E5);
+    pty_width_locale_close(port);
+    ASSERT(rocket == 2, "U+1F680 is wide by wcwidth()");
+    ASSERT(ideograph == 2, "U+65E5 is wide by wcwidth()");
+}
+
+/* The fallback without a locale is a pure table: no host is needed. */
+static void test_char_width_table(void) {
+    static const struct { uint32_t cp; int width; } cases[] = {
+        { 0x00E9, 1 },   /* Latin-1 */
+        { 0x0300, 0 }, { 0x0301, 0 }, { 0x036F, 0 },   /* combining marks */
+        { 0x0370, 1 },
+        { 0x1100, 2 }, { 0x115F, 2 }, { 0x1160, 1 },   /* Hangul Jamo */
+        { 0x65E5, 2 }, { 0xAC00, 2 }, { 0xD7A3, 2 },
+        { 0xFF01, 2 }, { 0xFF61, 1 },                  /* full-, half-width forms */
+        { 0x1F300, 2 }, { 0x1F64F, 2 },
+        { 0x1F680, 1 },  /* beyond the table: one cell, where wcwidth() says 2 */
+        { 0x20000, 2 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int got = pty_char_width_table(cases[i].cp);
+        if (got != cases[i].width)
+            printf("  U+%04X: table width %d, expected %d\n",
+                   (unsigned)cases[i].cp, got, cases[i].width);
+        ASSERT(got == cases[i].width, "table width");
+    }
+}
+
+/* A screen with no port lays characters out by the table. */
+static void test_screen_without_port_uses_table(void) {
+    PtyWidthPort none = { NULL, NULL };
+    PtyScreen *scr = pty_screen_new(10, 1, none);
+    ASSERT(scr != NULL, "screen allocated");
+    const char *text = "\xF0\x9F\x9A\x80" "\xE6\x97\xA5";   /* U+1F680 U+65E5 */
+    pty_screen_feed(scr, text, strlen(text));
+    int col = scr->cur_col;
+    pty_screen_free(scr);
+    ASSERT(col == 3, "U+1F680 takes one cell, U+65E5 two");
+}
+
+/* The screen asks its port and nothing else. */
+static int every_char_is_wide(void *ctx, uint32_t cp) {
+    (void)cp;
+    ++*(int *)ctx;
+    return 2;
+}
+
+static void test_screen_asks_its_width_port(void) {
+    int asked = 0;
+    PtyWidthPort wide = { every_char_is_wide, &asked };
+    PtyScreen *scr = pty_screen_new(10, 1, wide);
+    ASSERT(scr != NULL, "screen allocated");
+    pty_screen_feed(scr, "a\xC3\xA9", 3);   /* "a", U+00E9 */
+    int col = scr->cur_col;
+    pty_screen_free(scr);
+    ASSERT(col == 3, "ASCII is one cell, U+00E9 two by the port");
+    ASSERT(asked == 1, "the port was asked once, for the non-ASCII character");
 }
 
 /* ── Modes and state ─────────────────────────────────────────────────── */
@@ -682,7 +751,7 @@ static void test_resets(void) {
 }
 
 static void test_terminal_responses(void) {
-    PtyScreen *scr = pty_screen_new(20, 10);
+    PtyScreen *scr = pty_screen_new(20, 10, (PtyWidthPort){ NULL, NULL });
     ASSERT(scr != NULL, "screen allocated");
     const char *q = "\033[4;7H\033[6n";
     pty_screen_feed(scr, q, strlen(q));
@@ -736,8 +805,8 @@ static void test_resize(void) {
 }
 
 static void test_screen_new_rejects_bad_sizes(void) {
-    ASSERT(pty_screen_new(0, 5) == NULL, "zero columns");
-    ASSERT(pty_screen_new(5, -1) == NULL, "negative rows");
+    ASSERT(pty_screen_new(0, 5, (PtyWidthPort){ NULL, NULL }) == NULL, "zero columns");
+    ASSERT(pty_screen_new(5, -1, (PtyWidthPort){ NULL, NULL }) == NULL, "negative rows");
     ASSERT(pty_open(0, 0) == NULL, "pty_open with no size");
     pty_screen_free(NULL);
     pty_screen_feed(NULL, "x", 1);
@@ -774,6 +843,10 @@ int main(int argc, char **argv) {
         TEST_CASE(test_wide_characters),
         TEST_CASE(test_combining_characters),
         TEST_CASE(test_char_width),
+        TEST_CASE(test_width_locale_port),
+        TEST_CASE(test_char_width_table),
+        TEST_CASE(test_screen_without_port_uses_table),
+        TEST_CASE(test_screen_asks_its_width_port),
         TEST_CASE(test_tabs),
         TEST_CASE(test_save_restore_cursor),
         TEST_CASE(test_alternate_screen),

@@ -19,7 +19,7 @@ suite share one budget of 300 s, below the suite timeout (600 s, and 480 s in
 
 | suite | real process | shared resource | verdict |
 |---|---|---|---|
-| unit/test_screen, unit/test_inspect, unit/test_quiet | none (in-process emulator) | none | parallel |
+| unit/test_screen, unit/test_inspect, unit/test_wait, unit/test_quiet | none (in-process emulator) | none | parallel |
 | pty/test_session, pty/test_render | the `pty-fixture` helper, `cat`, `sh`, `sleep` on a private PTY | none | parallel |
 | pty/test_tiny_menu | the `tiny-menu` helper on a private PTY | none | parallel |
 | functional/test_api | the `pty-fixture` helper on a private PTY | none | parallel |

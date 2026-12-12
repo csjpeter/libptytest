@@ -5,6 +5,9 @@
 pty_internal ptytest
 pty_assert ptytest
 pty_compare pty_internal
+pty_evidence pty_internal
 pty_screen pty_internal
 pty_session pty_internal
 pty_sync pty_internal
+pty_wait pty_internal
+pty_width pty_internal

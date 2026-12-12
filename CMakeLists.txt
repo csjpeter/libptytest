@@ -3,7 +3,7 @@
 # Created: 2026-10-03
 # Build, install and package rules of libptytest: library, man pages, CPack.
 cmake_minimum_required(VERSION 3.20)
-project(libptytest VERSION 0.1.9 LANGUAGES C)
+project(libptytest VERSION 0.1.10 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # Version
@@ -110,9 +110,12 @@ endif()
 # ---------------------------------------------------------------------------
 set(PTYTEST_SOURCES
     src/pty_compare.c
+    src/pty_evidence.c
     src/pty_screen.c
     src/pty_session.c
-    src/pty_sync.c)
+    src/pty_sync.c
+    src/pty_wait.c
+    src/pty_width.c)
 
 set(PTYTEST_PUBLIC_HEADERS
     include/ptytest.h
