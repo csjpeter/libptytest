@@ -49,6 +49,7 @@ PtySession *pty_open(int cols, int rows) {
     if (!s) return NULL;
     s->master_fd = -1;
     s->child_pid = -1;
+    s->child_pidfd = -1;
     s->cols = cols;
     s->rows = rows;
     s->wait_until = pty_wait_until;
@@ -119,6 +120,102 @@ static void child_setup(PtySession *s) {
     }
 }
 
+/* A pipe whose both ends are close-on-exec.  @return 0, or -1 with errno. */
+static int cloexec_pipe(int p[2]) {
+    if (pipe(p) < 0) return -1;
+    if (fcntl(p[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(p[1], F_SETFD, FD_CLOEXEC) < 0) {
+        int e = errno;
+        close(p[0]);
+        close(p[1]);
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
+static void close_pair(int p[2]) {
+    close(p[0]);
+    close(p[1]);
+}
+
+/* The two pipes of a start, both or neither.
+ * errpipe tells the parent whether exec succeeded: it is closed by a
+ * successful exec, and carries errno when exec fails.  Without it a missing
+ * binary is indistinguishable from a program that printed nothing, and the
+ * test fails later with a misleading timeout.
+ * gopipe holds the child back until the parent holds it by a pidfd: a child
+ * that exits at once and is reaped by the kernel (SIGCHLD ignored) must not
+ * leave its pid to be opened for another process.  The parent closing its
+ * end is the go.  @return 0, or -1 with errno. */
+static int start_pipes(int errpipe[2], int gopipe[2]) {
+    if (cloexec_pipe(errpipe) < 0) return -1;
+    if (cloexec_pipe(gopipe) < 0) {
+        int e = errno;
+        close_pair(errpipe);
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
+/* The child's side of pty_run(): wait for the go, then exec; never returns. */
+static void child_start(PtySession *s, const char *argv[], int errpipe[2], int gopipe[2]) {
+    close(errpipe[0]);
+    close(gopipe[1]);
+    /* The go is the hang-up of the pipe; the parent never writes into it. */
+    struct pollfd go = { .fd = gopipe[0], .events = POLLIN };
+    while (poll(&go, 1, -1) < 0 && errno == EINTR) {}
+    if (go.revents & POLLIN || !(go.revents & POLLHUP)) _exit(127);
+    close(gopipe[0]);
+    child_setup(s);
+    execvp(argv[0], (char *const *)argv);
+    int e = errno;
+    ssize_t w = write(errpipe[1], &e, sizeof(e));
+    (void)w;
+    _exit(127);
+}
+
+/* Holds the child by a pidfd while it waits for the go, then lets it go.
+ * @return 0, or -1 with errno after the child is killed and reaped. */
+static int hold_child(PtySession *s, pid_t pid, int gopipe[2]) {
+    close(gopipe[0]);
+    if (pty_child_hold(s, pid) < 0) {
+        /* Still waiting for the go, so the pid is certainly the child. */
+        int e = errno;
+        int status;
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        close(gopipe[1]);
+        errno = e;
+        return -1;
+    }
+    close(gopipe[1]);
+    return 0;
+}
+
+/* The exec error the child reported through errpipe, or 0 after an exec. */
+static int exec_errno(int errpipe[2]) {
+    close(errpipe[1]);
+    int child_errno = 0;
+    ssize_t n;
+    do {
+        n = read(errpipe[0], &child_errno, sizeof(child_errno));
+    } while (n < 0 && errno == EINTR);
+    close(errpipe[0]);
+    return n == (ssize_t)sizeof(child_errno) ? child_errno : 0;
+}
+
+/* forkpty() cannot open the master close-on-exec.  Without the flag the
+ * child of every later session inherits it, and can read and type into this
+ * one.  Non-blocking: every read is driven by poll() with a deadline.
+ * @return 0, or -1 with errno. */
+static int master_setup(int master_fd) {
+    if (fcntl(master_fd, F_SETFD, FD_CLOEXEC) < 0) return -1;
+    int flags = fcntl(master_fd, F_GETFL);
+    if (flags < 0 || fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    return 0;
+}
+
 int pty_run(PtySession *s, const char *argv[]) {
     if (!s || !argv || !argv[0] || s->child_pid > 0 || s->master_fd >= 0) {
         errno = EINVAL;
@@ -129,80 +226,39 @@ int pty_run(PtySession *s, const char *argv[]) {
         .ws_row = (unsigned short)s->rows,
         .ws_col = (unsigned short)s->cols
     };
-
-    /* A close-on-exec pipe tells the parent whether exec succeeded: it is
-     * closed by a successful exec, and carries errno when exec fails.
-     * Without it a missing binary is indistinguishable from a program that
-     * printed nothing, and the test fails later with a misleading timeout. */
-    int errpipe[2];
-    if (pipe(errpipe) < 0) return -1;
-    if (fcntl(errpipe[0], F_SETFD, FD_CLOEXEC) < 0 ||
-        fcntl(errpipe[1], F_SETFD, FD_CLOEXEC) < 0) {
-        int e = errno;
-        close(errpipe[0]);
-        close(errpipe[1]);
-        errno = e;
-        return -1;
-    }
+    int errpipe[2], gopipe[2];
+    if (start_pipes(errpipe, gopipe) < 0) return -1;
 
     int master_fd;
     pid_t pid = forkpty(&master_fd, NULL, NULL, &ws);
     if (pid < 0) {
         int e = errno;
-        close(errpipe[0]);
-        close(errpipe[1]);
+        close_pair(errpipe);
+        close_pair(gopipe);
         errno = e;
         return -1;
     }
+    if (pid == 0) child_start(s, argv, errpipe, gopipe);
 
-    if (pid == 0) {
-        close(errpipe[0]);
-        child_setup(s);
-        execvp(argv[0], (char *const *)argv);
+    if (hold_child(s, pid, gopipe) < 0) {
         int e = errno;
-        ssize_t w = write(errpipe[1], &e, sizeof(e));
-        (void)w;
-        _exit(127);
-    }
-
-    /* forkpty() cannot open the master close-on-exec.  Without the flag the
-     * child of every later session inherits it, and can read and type into
-     * this one.  A failure is handled below, with the other master setup. */
-    int cloexec_errno = fcntl(master_fd, F_SETFD, FD_CLOEXEC) < 0 ? errno : 0;
-
-    close(errpipe[1]);
-    int child_errno = 0;
-    ssize_t n;
-    do {
-        n = read(errpipe[0], &child_errno, sizeof(child_errno));
-    } while (n < 0 && errno == EINTR);
-    close(errpipe[0]);
-
-    if (n == (ssize_t)sizeof(child_errno)) {
-        int status;
-        waitpid(pid, &status, 0);
+        close_pair(errpipe);
         close(master_fd);
-        errno = child_errno;
-        return -1;
-    }
-
-    s->master_fd = master_fd;
-    s->child_pid = pid;
-
-    /* Non-blocking master: every read is driven by poll() with a deadline. */
-    int flags = fcntl(master_fd, F_GETFL);
-    if (cloexec_errno || flags < 0 ||
-        fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        int e = cloexec_errno ? cloexec_errno : errno;
-        pty_signal(s, SIGKILL);
-        int status;
-        waitpid(pid, &status, 0);
-        s->child_pid = -1;
-        close(master_fd);
-        s->master_fd = -1;
         errno = e;
         return -1;
     }
+    /* Before the wait for the exec: the master must be close-on-exec before
+     * any other session can start a child. */
+    int setup_errno = master_setup(master_fd) < 0 ? errno : 0;
+    int child_errno = exec_errno(errpipe);
+    if (child_errno || setup_errno) {
+        if (!child_errno) pty_child_signal(s, SIGKILL);
+        pty_child_reap(s, 1, NULL);
+        close(master_fd);
+        errno = child_errno ? child_errno : setup_errno;
+        return -1;
+    }
+    s->master_fd = master_fd;
     return 0;
 }
 
@@ -210,20 +266,16 @@ void pty_set_close_grace(PtySession *s, int ms) {
     if (s) s->close_grace_ms = ms > 0 ? ms : 0;
 }
 
-/* Polls waitpid for up to @p ms; returns 1 once the child is reaped. */
+/* Polls for the child's exit for up to @p ms; returns 1 once it is gone
+ * (reaped here, or by someone else). */
 static int reap_within(PtySession *s, int ms) {
-    int status;
     /* The clock, not a count of turns: a turn that drains a child which never
      * stops writing takes much longer than its pause. */
     long deadline = pty_now_ms() + ms;
     for (;;) {
-        pid_t r = waitpid(s->child_pid, &status, WNOHANG);
-        int reaped = r == s->child_pid || (r < 0 && errno == ECHILD);
-        PtyWaitStep step = pty_wait_next(pty_now_ms(), deadline, PTY_PUMP_IDLE, reaped);
-        if (step == PTY_WAIT_MATCHED) {
-            s->child_pid = -1;
-            return 1;
-        }
+        int gone = pty_child_reap(s, 0, NULL) != 0;
+        PtyWaitStep step = pty_wait_next(pty_now_ms(), deadline, PTY_PUMP_IDLE, gone);
+        if (step == PTY_WAIT_MATCHED) return 1;
         if (step != PTY_WAIT_GO_ON) return 0;
         /* Keep the PTY drained: a child blocked on a full output buffer
          * cannot reach its own exit. */
@@ -235,21 +287,24 @@ static int reap_within(PtySession *s, int ms) {
 void pty_close(PtySession *s) {
     if (!s) return;
 
-    if (s->child_pid > 0) {
+    /* Every signal and wait goes through the pidfd: a child the kernel has
+     * already reaped (SIGCHLD ignored) leaves a pid that may be another
+     * process's by now, and that process is never signalled or reaped. */
+    if (s->child_pidfd >= 0) {
         /* Let a child that is on its way out finish before signalling it:
          * see the comment on PTYTEST_CLOSE_GRACE_MS in pty_open(). */
         if (s->close_grace_ms > 0) reap_within(s, s->close_grace_ms);
-        if (s->child_pid > 0) {
-            kill(s->child_pid, SIGTERM);
-            /* Poll rather than assume a fixed delay is enough. */
-            reap_within(s, 2000);
+        if (s->child_pidfd >= 0) {
+            if (pty_child_signal(s, SIGTERM) == 0)
+                reap_within(s, 2000);   /* poll rather than assume a delay */
+            else
+                pty_child_reap(s, 0, NULL);   /* gone: reap it or let it go */
         }
-        if (s->child_pid > 0) {   /* ignored SIGTERM, or wedged */
-            int status;
-            kill(s->child_pid, SIGKILL);
-            waitpid(s->child_pid, &status, 0);
-            s->child_pid = -1;
+        if (s->child_pidfd >= 0) {   /* ignored SIGTERM, or wedged */
+            pty_child_signal(s, SIGKILL);
+            pty_child_reap(s, 1, NULL);
         }
+        pty_child_release(s);
     }
 
     if (s->master_fd >= 0) close(s->master_fd);
@@ -280,8 +335,8 @@ int pty_resize(PtySession *s, int cols, int rows) {
 }
 
 int pty_signal(PtySession *s, int sig) {
-    if (!s || s->child_pid <= 0) return -1;
-    return kill(s->child_pid, sig) == 0 ? 0 : -1;
+    if (!s) return -1;
+    return pty_child_signal(s, sig);   /* ESRCH once no child is held */
 }
 
 void pty_get_size(PtySession *s, int *cols, int *rows) {

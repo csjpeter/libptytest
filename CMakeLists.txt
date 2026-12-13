@@ -3,7 +3,7 @@
 # Created: 2026-10-03
 # Build, install and package rules of libptytest: library, man pages, CPack.
 cmake_minimum_required(VERSION 3.20)
-project(libptytest VERSION 0.1.10 LANGUAGES C)
+project(libptytest VERSION 0.1.11 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # Version
@@ -109,6 +109,7 @@ endif()
 # reach the internal emulator interface the shared library does not export).
 # ---------------------------------------------------------------------------
 set(PTYTEST_SOURCES
+    src/pty_child.c
     src/pty_compare.c
     src/pty_evidence.c
     src/pty_screen.c

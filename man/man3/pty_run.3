@@ -63,7 +63,11 @@ and
 .BR pty_signal ()
 sends
 .I sig
-to the child.
+to the child, through its process file descriptor
+.RB ( pidfd_send_signal (2)):
+once the child has been reaped, by the session or by anyone else, no
+signal is sent, and a process that has since been given the same pid is
+never hit.
 .SH RETURN VALUE
 .BR pty_run ()
 returns 0 once the program has been executed.
@@ -94,8 +98,12 @@ returns 0, or \-1 for a NULL session, an empty name, a name containing
 .PP
 .BR pty_signal ()
 returns 0, or \-1 if there is no child or
-.BR kill (2)
-failed.
+.BR pidfd_send_signal (2)
+failed;
+.I errno
+is
+.B ESRCH
+when the child has been reaped.
 .SH EXAMPLE
 .EX
 PtySession *s = pty_open(80, 24);

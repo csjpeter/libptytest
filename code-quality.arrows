@@ -4,6 +4,7 @@
 # The include arrows devboard-cli code-quality allows: FROM TO... (module names).
 pty_internal ptytest
 pty_assert ptytest
+pty_child pty_internal
 pty_compare pty_internal
 pty_evidence pty_internal
 pty_screen pty_internal

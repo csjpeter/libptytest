@@ -19,7 +19,6 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -174,31 +173,30 @@ int pty_wait_for(PtySession *s, const char *text, int timeout_ms) {
 }
 
 int pty_wait_exit(PtySession *s, int timeout_ms) {
-    if (!s || s->child_pid <= 0) return -1;
+    if (!s || s->child_pidfd < 0) return -1;
 
     long deadline = pty_now_ms() + timeout_ms;
     int hung_up = s->master_fd < 0;
 
     for (;;) {
-        int status = 0;
-        pid_t r = waitpid(s->child_pid, &status, WNOHANG);
-        if (r < 0 && errno != EINTR) { s->child_pid = -1; return -1; }
+        int code = -1;
+        /* Through the pidfd: a child reaped by someone else (ECHILD) is
+         * released, and a process that took over its pid is never reaped. */
+        int r = pty_child_reap(s, 0, &code);
+        if (r < 0) return -1;
         long now = pty_now_ms();
         /* A closed PTY does not end this wait: the child may still run. */
-        PtyWaitStep step = pty_wait_next(now, deadline, PTY_PUMP_IDLE, r == s->child_pid);
+        PtyWaitStep step = pty_wait_next(now, deadline, PTY_PUMP_IDLE, r == 1);
         if (step == PTY_WAIT_MATCHED) {
-            /* Clear the pid now that it is reaped: pty_close() must never
-             * signal a pid the kernel may have already reassigned. */
-            s->child_pid = -1;
             pty_drain(s);   /* pick up whatever it printed on the way out */
-            return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            return code;
         }
         if (step != PTY_WAIT_GO_ON) {
             errno = pty_wait_errno(step);
             return -1;
         }
         /* Wait in slices: the child exiting does not wake poll() on the
-         * master in every case, so waitpid has to be re-checked. */
+         * master in every case, so the exit has to be re-checked. */
         int slice = deadline - now > 20 ? 20 : (int)(deadline - now);
         if (hung_up) {
             usleep((useconds_t)slice * 1000);

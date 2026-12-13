@@ -111,3 +111,6 @@ project_test(functional test_api SOURCES functional/test_api.c LIBS ptytest)
 target_compile_definitions(functional_test_api PRIVATE
     PTY_FIXTURE="$<TARGET_FILE:pty_helper_pty-fixture>")
 add_dependencies(functional_test_api pty_helper_pty-fixture)
+# PTY-57: a pid the kernel reaped and gave to another process is never hit;
+# the suite makes a user and pid namespace of its own to choose the pid.
+project_test(functional test_reused_pid SOURCES functional/test_reused_pid.c LIBS ptytest)

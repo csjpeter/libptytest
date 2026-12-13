@@ -141,7 +141,8 @@ typedef struct {
 
 struct PtySession {
     int        master_fd;
-    pid_t      child_pid;
+    pid_t      child_pid;     /**< for "is one running" only: never signalled or waited by number */
+    int        child_pidfd;   /**< the child, held so a reused pid is never hit (pty_child.c) */
     int        cols, rows;
     int        close_grace_ms;
     PtyWidthPort width;   /**< owned: closed after the screen is freed */
@@ -153,6 +154,23 @@ struct PtySession {
     PtyEnvVar *env;
     size_t     env_count;
 };
+
+/* ── The session's child (pty_child.c) ──────────────────────────────── */
+
+/** Holds @p pid as the session's child through a pidfd; sets child_pid and
+ *  child_pidfd.  Call it while the child cannot yet exit.  @return 0, or -1
+ *  with errno (child_pid and child_pidfd untouched). */
+int  pty_child_hold(PtySession *s, pid_t pid);
+/** Closes the pidfd and forgets the child (child_pid = child_pidfd = -1). */
+void pty_child_release(PtySession *s);
+/** Sends @p sig to the held child.  @return 0, or -1 with errno (ESRCH: no
+ *  child is held, or it has been reaped).  A reused pid is never signalled. */
+int  pty_child_signal(PtySession *s, int sig);
+/** Reaps the held child; @p block waits for it to exit.  @return 1 reaped
+ *  (@p exit_code, if not NULL: 0..255, or -1 when killed by a signal), 0 still
+ *  running (only when !block), -1 with errno (ECHILD: none held, or reaped by
+ *  someone else).  On 1 and -1 the child is released. */
+int  pty_child_reap(PtySession *s, int block, int *exit_code);
 
 /** Parses the value of PTYTEST_CLOSE_GRACE_MS: decimal digits, 1 to
  *  599999.  @return 0 with @p ms set; -1 (ms untouched) for NULL, "" or any

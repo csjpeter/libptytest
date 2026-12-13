@@ -33,6 +33,15 @@ itself, then is sent
 then, if it has not exited within two seconds,
 .BR SIGKILL .
 The child is always reaped.
+A child that someone else has already reaped (the test process ignores
+.BR SIGCHLD ,
+or reaps with
+.BR waitpid (\-1))
+is not signalled: the session holds its child by a process file
+descriptor
+.RB ( pidfd_open (2)),
+so a process that has since been given the same pid is never signalled
+or reaped.
 The master side of the PTY is closed and all memory is released.
 .I s
 may be NULL.

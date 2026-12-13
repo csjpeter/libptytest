@@ -15,7 +15,6 @@ branches	src/pty_screen.c	parse_ext_color	22	past the check when the list was ma
 branches	src/pty_screen.c	pty_screen_feed	56	past the check when the list was made
 branches	src/pty_screen.c	pty_screen_resize	17	past the check when the list was made
 branches	src/pty_screen.c	put_char	26	past the check when the list was made
-branches	src/pty_session.c	pty_run	18	past the check when the list was made
 branches	src/pty_session.c	pty_send_key	33	past the check when the list was made
 branches	tests/pty/pty_fixture.c	main	26	past the check when the list was made
 depth	src/pty_compare.c	layout_row	4	past the check when the list was made
@@ -59,7 +58,6 @@ lines	src/pty_compare.c	pty_region_compare_style	157	past the check when the lis
 lines	src/pty_compare.c	text_notes	92	past the check when the list was made
 lines	src/pty_screen.c	dispatch_csi	114	past the check when the list was made
 lines	src/pty_screen.c	pty_screen_feed	98	past the check when the list was made
-lines	src/pty_session.c	pty_run	86	past the check when the list was made
 params	src/pty_compare.c	header	6	past the check when the list was made
 params	src/pty_compare.c	horizontal_shift	6	past the check when the list was made
 params	src/pty_compare.c	pty_region_compare_style	5	past the check when the list was made
