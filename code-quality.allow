@@ -3,7 +3,7 @@
 # Created: 2026-12-10
 # The sites past a check when devboard-cli code-quality --init-allow listed them; it only shrinks.
 # CHECK	FILE	NAME	VALUE	REASON (code-quality; a line goes when its site is repaired; no line is ever added)
-# checks: lines params depth branches file-lines symbol arrow header unused global analyzer flawfinder
+# checks: lines params depth branches file-lines symbol arrow header unused global analyzer flawfinder joined
 branches	src/pty_compare.c	pty_region_compare	50	past the check when the list was made
 branches	src/pty_compare.c	pty_region_compare_style	60	past the check when the list was made
 branches	src/pty_compare.c	pty_region_dump_c	18	past the check when the list was made
