@@ -245,6 +245,17 @@ PTYTEST_API int pty_settle(PtySession *s, int quiet_ms);
  *         child killed by a signal, or when there is no child to wait for.
  */
 PTYTEST_API int pty_wait_exit(PtySession *s, int timeout_ms);
+/* pty_wait_exit() sets errno on -1 by its cause: ETIMEDOUT (the time ran
+ * out), ECANCELED (killed by a signal: see pty_exit_signal()), ECHILD (no
+ * child to wait for, or someone else reaped it), EINVAL (s is NULL). */
+
+/**
+ * @brief The signal that killed the session's child, as the status that
+ *        pty_wait_exit() reaped says.
+ * @return The signal number, or 0 when the child exited by itself, has not
+ *         been reaped yet, or s is NULL.
+ */
+PTYTEST_API int pty_exit_signal(PtySession *s);
 
 /**
  * @brief Reads and processes any pending PTY output (non-blocking).

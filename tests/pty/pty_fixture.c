@@ -27,6 +27,7 @@
  *                     then exit 0
  *   exit N            exit with status N
  *   masters           print MASTERS=N, the number of PTY master descriptors held
+ *   deaf              ignore SIGTERM, print DEAF-READY, wait until killed
  */
 
 #define _DEFAULT_SOURCE
@@ -241,6 +242,32 @@ static int mode_masters(void) {
     return 0;
 }
 
+/* Only SIGKILL ends it: what pty_close() has to fall back to. */
+static int mode_deaf(void) {
+    signal(SIGTERM, SIG_IGN);
+    out("DEAF-READY\n");
+    for (;;) pause();
+}
+
+static int mode_keys_normal(void) { return mode_keys(0); }
+static int mode_keys_app(void) { return mode_keys(1); }
+
+/* The modes that take no argument. */
+static const struct {
+    const char *name;
+    int (*run)(void);
+} g_plain_modes[] = {
+    { "keys", mode_keys_normal },
+    { "appkeys", mode_keys_app },
+    { "dsr", mode_dsr },
+    { "winch", mode_winch },
+    { "frame", mode_frame },
+    { "spew", mode_spew },
+    { "spew-orphan", mode_spew_orphan },
+    { "masters", mode_masters },
+    { "deaf", mode_deaf },
+};
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s MODE [ARGS]\n", argv[0]);
@@ -253,11 +280,8 @@ int main(int argc, char **argv) {
         printf(v ? "%s=%s\n" : "%s unset\n", argv[2], v);
         return 0;
     }
-    if (strcmp(mode, "keys") == 0) return mode_keys(0);
-    if (strcmp(mode, "appkeys") == 0) return mode_keys(1);
-    if (strcmp(mode, "dsr") == 0) return mode_dsr();
-    if (strcmp(mode, "winch") == 0) return mode_winch();
-    if (strcmp(mode, "frame") == 0) return mode_frame();
+    for (size_t i = 0; i < sizeof(g_plain_modes) / sizeof(g_plain_modes[0]); i++)
+        if (strcmp(mode, g_plain_modes[i].name) == 0) return g_plain_modes[i].run();
     if (strcmp(mode, "linger") == 0 && argc > 3) return mode_linger(argv[2], atoi(argv[3]));
     if (strcmp(mode, "await") == 0 && argc > 3) return mode_await(argv[2], argv[3]);
     if (strcmp(mode, "flood") == 0 && argc > 2) {
@@ -273,10 +297,7 @@ int main(int argc, char **argv) {
         sleep(30);
         return 0;
     }
-    if (strcmp(mode, "spew") == 0) return mode_spew();
-    if (strcmp(mode, "spew-orphan") == 0) return mode_spew_orphan();
     if (strcmp(mode, "exit") == 0 && argc > 2) return atoi(argv[2]);
-    if (strcmp(mode, "masters") == 0) return mode_masters();
     fprintf(stderr, "%s: unknown mode '%s'\n", argv[0], mode);
     return 2;
 }

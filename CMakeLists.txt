@@ -3,7 +3,7 @@
 # Created: 2026-10-03
 # Build, install and package rules of libptytest: library, man pages, CPack.
 cmake_minimum_required(VERSION 3.20)
-project(libptytest VERSION 0.1.11 LANGUAGES C)
+project(libptytest VERSION 0.1.12 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # Version
@@ -199,7 +199,8 @@ set(PTYTEST_MAN3_ALIASES
     pty_screen_compare:pty_region_compare
     pty_region_style_map:pty_region_compare_style
     pty_screen_dump_ansi:pty_screen_dump pty_region_dump_c:pty_screen_dump
-    pty_wait_region_style:pty_wait_region)
+    pty_wait_region_style:pty_wait_region
+    pty_exit_signal:pty_wait_exit)
 
 set(PTYTEST_MAN_OUT "${CMAKE_BINARY_DIR}/man")
 # The installed pages: the same, with the series in the extension

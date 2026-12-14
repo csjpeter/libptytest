@@ -45,6 +45,7 @@ Row format: `` `symbol` | `file::test_function` ``.  Gaps, if any, read
 | `pty_wait_until` | `tests/pty/test_session.c::test_cat_interactive` |
 | `pty_settle` | `tests/pty/test_session.c::test_settle` |
 | `pty_wait_exit` | `tests/pty/test_session.c::test_wait_exit_status` |
+| `pty_exit_signal` | `tests/pty/test_session.c::test_wait_exit_killed_by_signal` |
 | `pty_drain` | `tests/functional/test_api.c::test_drain` |
 | `pty_feed` | `tests/pty/test_render.c::test_attributes_and_colours` |
 | `pty_cell_text` | `tests/functional/test_api.c::test_text_inspection` |

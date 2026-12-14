@@ -94,6 +94,20 @@ static inline void pty_assert_print_report_(const char *report) {
     pty_assert_evidence_(s, __FILE__, __LINE__, __func__, _msg, report); \
 } while (0)
 
+/* A cell outside the screen fails every cell assertion: the inspection
+ * functions answer such a cell with the defaults (attr 0, the default
+ * colours, ""), which would pass. */
+#define PTY_ASSERT_CELL_INSIDE_(s, row, col) do { \
+    int _cols = 0, _rows = 0; \
+    pty_get_size(s, &_cols, &_rows); \
+    if ((row) < 0 || (row) >= _rows || (col) < 0 || (col) >= _cols) { \
+        PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
+                           "cell (%d,%d) is outside the %dx%d screen", \
+                           (int)(row), (int)(col), _cols, _rows); \
+        return; \
+    } \
+} while (0)
+
 #ifndef ASSERT
 #define ASSERT(cond, msg) do { \
     g_tests_run++; \
@@ -120,6 +134,7 @@ static inline void pty_assert_print_report_(const char *report) {
 /** @brief Assert that a cell has (at least) the given attribute bits set. */
 #define ASSERT_CELL_ATTR(s, row, col, attr_flag) do { \
     g_tests_run++; \
+    PTY_ASSERT_CELL_INSIDE_(s, row, col); \
     int _a = pty_cell_attr(s, row, col); \
     if ((_a & (attr_flag)) != (attr_flag)) { \
         char _d[256]; \
@@ -134,6 +149,7 @@ static inline void pty_assert_print_report_(const char *report) {
 /** @brief Assert that a cell's attributes are exactly @p attrs. */
 #define ASSERT_CELL_ATTR_EQ(s, row, col, attrs) do { \
     g_tests_run++; \
+    PTY_ASSERT_CELL_INSIDE_(s, row, col); \
     int _a = pty_cell_attr(s, row, col); \
     if (_a != (attrs)) { \
         char _d[256]; \
@@ -148,6 +164,7 @@ static inline void pty_assert_print_report_(const char *report) {
 /** @brief Assert that a cell shows exactly @p text (one character). */
 #define ASSERT_CELL_TEXT(s, row, col, text) do { \
     g_tests_run++; \
+    PTY_ASSERT_CELL_INSIDE_(s, row, col); \
     const char *_t = pty_cell_text(s, row, col); \
     if (strcmp(_t, text) != 0) { \
         char _d[256]; \
@@ -162,6 +179,7 @@ static inline void pty_assert_print_report_(const char *report) {
 /** @brief Assert a cell's foreground colour (see ptytest.h, "Colours"). */
 #define ASSERT_CELL_FG(s, row, col, color) do { \
     g_tests_run++; \
+    PTY_ASSERT_CELL_INSIDE_(s, row, col); \
     int _c = pty_cell_fg(s, row, col); \
     if (_c != (color)) { \
         char _d[256]; \
@@ -176,6 +194,7 @@ static inline void pty_assert_print_report_(const char *report) {
 /** @brief Assert a cell's background colour (see ptytest.h, "Colours"). */
 #define ASSERT_CELL_BG(s, row, col, color) do { \
     g_tests_run++; \
+    PTY_ASSERT_CELL_INSIDE_(s, row, col); \
     int _c = pty_cell_bg(s, row, col); \
     if (_c != (color)) { \
         char _d[256]; \
@@ -256,6 +275,19 @@ static inline void pty_assert_print_report_(const char *report) {
     free(_rep); \
 } while (0)
 
+/* Shared by the wait macros, before PTY_ASSERT_COMPARED_: a picture that
+ * still differs because the child closed the terminal (errno _e is EPIPE)
+ * says so, so a crash does not read as a wrong screen. */
+#define PTY_ASSERT_CLOSED_(s, reg_ptr, what) do { \
+    if (_m > 0 && _e == EPIPE) { \
+        PTY_ASSERT_FAIL_S_(s, _rep ? _rep : "(no memory for the report)\n", "%s", \
+                           what " differs: the child closed the terminal first:"); \
+        PTY_ASSERT_SNAPSHOT_(s, reg_ptr); \
+        free(_rep); \
+        return; \
+    } \
+} while (0)
+
 /**
  * @brief Assert that a region equals @p expected, cell for cell.
  *
@@ -302,6 +334,8 @@ static inline void pty_assert_print_report_(const char *report) {
     char *_rep = (char *)malloc(PTY_ASSERT_REPORT_SIZE); \
     int _m = pty_wait_region(s, &_reg, expected, timeout_ms, _rep, \
                              _rep ? PTY_ASSERT_REPORT_SIZE : 0); \
+    int _e = errno; \
+    PTY_ASSERT_CLOSED_(s, &_reg, "awaited region"); \
     PTY_ASSERT_COMPARED_(s, &_reg, "awaited region"); \
 } while (0)
 
@@ -316,6 +350,8 @@ static inline void pty_assert_print_report_(const char *report) {
     char *_rep = (char *)malloc(PTY_ASSERT_REPORT_SIZE); \
     int _m = pty_wait_region_style(s, &_reg, expected, legend, timeout_ms, _rep, \
                                    _rep ? PTY_ASSERT_REPORT_SIZE : 0); \
+    int _e = errno; \
+    PTY_ASSERT_CLOSED_(s, &_reg, "awaited style"); \
     PTY_ASSERT_COMPARED_(s, &_reg, "awaited style"); \
 } while (0)
 
@@ -345,7 +381,28 @@ static inline void pty_assert_print_report_(const char *report) {
 #define ASSERT_EXIT_STATUS(s, status, timeout_ms) do { \
     g_tests_run++; \
     int _st = pty_wait_exit(s, timeout_ms); \
+    int _e = errno; \
     if (_st != (status)) { \
+        int _sig = pty_exit_signal(s); \
+        if (_st == -1 && _sig > 0) { \
+            PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
+                               "exit status -1, expected %d: the child was" \
+                               " killed by signal %d", (int)(status), _sig); \
+            return; \
+        } \
+        if (_st == -1 && _e == ETIMEDOUT) { \
+            PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
+                               "exit status -1, expected %d: the child did not" \
+                               " exit within %d ms", (int)(status), (int)(timeout_ms)); \
+            return; \
+        } \
+        if (_st == -1 && _e == ECHILD) { \
+            PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
+                               "exit status -1, expected %d: there is no child" \
+                               " to wait for (never started, or already reaped)", \
+                               (int)(status)); \
+            return; \
+        } \
         PTY_ASSERT_FAIL_S_(s, (const char *)NULL, \
                            "exit status %d, expected %d (-1: timeout or signal)", \
                            _st, (int)(status)); \

@@ -24,6 +24,98 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
+/* A text that must contain @p needle; the text is printed when it does not. */
+#define ASSERT_HAS(text, needle, msg) do { \
+    g_tests_run++; \
+    if (!strstr(text, needle)) { \
+        PTY_ASSERT_FAIL_("%s: \"%s\" is missing; the text was:\n%s", \
+                         msg, needle, text); \
+        return; \
+    } \
+} while (0)
+
+/* ── The messages of failed assertions, captured ─────────────────────── */
+
+/* The macros write to PTY_ASSERT_OUT where they are expanded, so these
+ * helpers write into a capture. */
+static FILE *g_capture;
+static PtySession *g_capture_s;
+static int g_capture_ms;
+#undef PTY_ASSERT_OUT
+#define PTY_ASSERT_OUT g_capture
+static void exit_status_0_captured(void) { ASSERT_EXIT_STATUS(g_capture_s, 0, g_capture_ms); }
+#undef PTY_ASSERT_OUT
+#define PTY_ASSERT_OUT stdout
+
+/* Runs @p fn, which must fail exactly one assertion, with its message in a
+ * buffer instead of the output and without evidence files; the counters
+ * stay as they were.  @return the message (free() it) when fn failed once,
+ * else NULL. */
+static char *failure_message(void (*fn)(void)) {
+    char *said = NULL;
+    size_t len = 0;
+    const char *outer = getenv("PTYTEST_EVIDENCE_DIR");
+    char *saved = outer ? strdup(outer) : NULL;
+    unsetenv("PTYTEST_EVIDENCE_DIR");
+    g_capture = open_memstream(&said, &len);
+    int once = 0;
+    if (g_capture) {
+        int failed = g_tests_failed, run = g_tests_run;
+        fn();
+        once = g_tests_failed == failed + 1 && g_tests_run == run + 1;
+        g_tests_failed = failed;
+        g_tests_run = run;
+        fclose(g_capture);
+    } else {
+        perror("open_memstream");
+    }
+    if (saved) setenv("PTYTEST_EVIDENCE_DIR", saved, 1);
+    free(saved);
+    if (!once) {
+        free(said);
+        return NULL;
+    }
+    return said;
+}
+
+/* pty_close(@p s) with what it writes to stderr in @p buf.
+ * @return 0, or -1 when stderr could not be redirected (perror says why). */
+static int close_capturing_stderr(PtySession *s, char *buf, size_t size) {
+    int p[2];
+    buf[0] = '\0';
+    if (pipe(p) < 0) {
+        perror("pipe");
+        return -1;
+    }
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    if (saved < 0 || dup2(p[1], STDERR_FILENO) < 0) {
+        perror("dup/dup2 of stderr");
+        close(p[0]);
+        close(p[1]);
+        if (saved >= 0) close(saved);
+        return -1;
+    }
+    close(p[1]);
+    pty_close(s);
+    fflush(stderr);
+    dup2(saved, STDERR_FILENO);   /* the last writer of the pipe goes */
+    close(saved);
+    size_t got = 0;
+    ssize_t n;
+    while (got + 1 < size && (n = read(p[0], buf + got, size - 1 - got)) != 0) {
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            perror("read of the captured stderr");
+            break;
+        }
+        got += (size_t)n;
+    }
+    buf[got] = '\0';
+    close(p[0]);
+    return 0;
+}
+
 /* ── Running programs ────────────────────────────────────────────────── */
 
 static void test_echo(void) {
@@ -347,8 +439,20 @@ static void test_wait_exit_status(void) {
     const char *argv[] = { PTY_FIXTURE, "exit", "3", NULL };
     PtySession *s = test_pty_start(40, 5, argv);
     ASSERT_EXIT_STATUS(s, 3, TEST_WAIT_MS);
+    ASSERT(pty_exit_signal(s) == 0, "an exit by itself has no signal");
+    errno = 0;
     ASSERT(pty_wait_exit(s, 100) == -1, "second wait finds no child");
+    ASSERT(errno == ECHILD, "errno names the missing child");
+    g_capture_s = s;
+    g_capture_ms = 100;
+    char *said = failure_message(exit_status_0_captured);
+    ASSERT(said != NULL, "EXIT_STATUS fails when there is no child");
+    ASSERT_HAS(said, "there is no child to wait for", "the message names the missing child");
+    free(said);
     pty_close(s);   /* safe after the child was reaped */
+    errno = 0;
+    ASSERT(pty_wait_exit(NULL, 100) == -1 && errno == EINVAL, "NULL session: EINVAL");
+    ASSERT(pty_exit_signal(NULL) == 0, "NULL session: no signal");
 }
 
 static void test_wait_exit_drains_output(void) {
@@ -362,16 +466,58 @@ static void test_wait_exit_drains_output(void) {
 static void test_wait_exit_timeout(void) {
     const char *argv[] = { "sleep", "30", NULL };
     PtySession *s = test_pty_start(40, 5, argv);
+    errno = 0;
     ASSERT(pty_wait_exit(s, 200) == -1, "gives up instead of hanging");
-    pty_close(s);   /* still the owner of the child: terminates it */
+    ASSERT(errno == ETIMEDOUT, "errno names the timeout");
+    ASSERT(pty_exit_signal(s) == 0, "a running child has no signal yet");
+    g_capture_s = s;
+    g_capture_ms = 50;
+    char *said = failure_message(exit_status_0_captured);
+    ASSERT(said != NULL, "EXIT_STATUS fails on a timeout");
+    ASSERT_HAS(said, "the child did not exit within 50 ms", "the message names the timeout");
+    free(said);
+    char err[1024];
+    /* still the owner of the child: terminates it, and quietly (it obeys SIGTERM) */
+    ASSERT(close_capturing_stderr(s, err, sizeof(err)) == 0, "stderr captured");
+    ASSERT(err[0] == '\0', "a child that obeys SIGTERM is closed without a word");
+}
+
+static void test_close_kills_deaf_child_loudly(void) {
+    /* A child that ignores SIGTERM is killed after the limit, and the test's
+     * stderr says so: a kill is never silent. */
+    const char *argv[] = { PTY_FIXTURE, "deaf", NULL };
+    PtySession *s = test_pty_start(40, 5, argv);
+    ASSERT_WAIT_FOR(s, "DEAF-READY", TEST_WAIT_MS);
+    char err[1024];
+    ASSERT(close_capturing_stderr(s, err, sizeof(err)) == 0, "stderr captured");
+    ASSERT_HAS(err, "libptytest: pty_close: child ", "the kill names the child");
+    ASSERT_HAS(err, " did not exit within 2000 ms of SIGTERM; sending SIGKILL",
+               "the kill names the limit");
 }
 
 static void test_wait_exit_killed_by_signal(void) {
     const char *argv[] = { "sleep", "30", NULL };
     PtySession *s = test_pty_start(40, 5, argv);
     ASSERT(pty_signal(s, SIGTERM) == 0, "signal delivered");
+    errno = 0;
     ASSERT(pty_wait_exit(s, TEST_WAIT_MS) == -1, "death by signal is not an exit status");
+    ASSERT(errno == ECANCELED, "errno says killed");
+    ASSERT(pty_exit_signal(s) == SIGTERM, "the signal of the reaped status is kept");
     ASSERT(pty_signal(s, SIGTERM) == -1, "no child left to signal");
+    pty_close(s);
+
+    /* The assertion names the signal: a crash does not read as a slow program. */
+    const char *argv2[] = { "sleep", "30", NULL };
+    s = test_pty_start(40, 5, argv2);
+    ASSERT(pty_signal(s, SIGTERM) == 0, "signal delivered");
+    g_capture_s = s;
+    g_capture_ms = TEST_WAIT_MS;
+    char *said = failure_message(exit_status_0_captured);
+    ASSERT(said != NULL, "EXIT_STATUS fails on a killed child");
+    char want[64];
+    snprintf(want, sizeof(want), "killed by signal %d", SIGTERM);
+    ASSERT_HAS(said, want, "the message names the signal");
+    free(said);
     pty_close(s);
 }
 
@@ -598,6 +744,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_wait_for_child_gone),
         TEST_CASE(test_close_grace_lets_child_finish),
         TEST_CASE(test_close_without_grace_terminates),
+        TEST_CASE(test_close_kills_deaf_child_loudly),
         TEST_CASE(test_trace),
     };
     return test_run_suite("PTY session tests", tests,
