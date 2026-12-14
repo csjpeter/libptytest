@@ -173,7 +173,10 @@ int pty_wait_for(PtySession *s, const char *text, int timeout_ms) {
 }
 
 int pty_wait_exit(PtySession *s, int timeout_ms) {
-    if (!s || s->child_pidfd < 0) return -1;
+    if (!s || s->child_pidfd < 0) {
+        errno = s ? ECHILD : EINVAL;
+        return -1;
+    }
 
     long deadline = pty_now_ms() + timeout_ms;
     int hung_up = s->master_fd < 0;
@@ -183,12 +186,13 @@ int pty_wait_exit(PtySession *s, int timeout_ms) {
         /* Through the pidfd: a child reaped by someone else (ECHILD) is
          * released, and a process that took over its pid is never reaped. */
         int r = pty_child_reap(s, 0, &code);
-        if (r < 0) return -1;
+        if (r < 0) return -1;   /* errno ECHILD: someone else reaped it */
         long now = pty_now_ms();
         /* A closed PTY does not end this wait: the child may still run. */
         PtyWaitStep step = pty_wait_next(now, deadline, PTY_PUMP_IDLE, r == 1);
         if (step == PTY_WAIT_MATCHED) {
             pty_drain(s);   /* pick up whatever it printed on the way out */
+            if (code < 0) errno = ECANCELED;   /* killed: pty_exit_signal() */
             return code;
         }
         if (step != PTY_WAIT_GO_ON) {
@@ -204,6 +208,10 @@ int pty_wait_exit(PtySession *s, int timeout_ms) {
             hung_up = 1;
         }
     }
+}
+
+int pty_exit_signal(PtySession *s) {
+    return s ? s->exit_signal : 0;
 }
 
 int pty_settle(PtySession *s, int quiet_ms) {

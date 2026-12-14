@@ -32,6 +32,7 @@ int pty_child_hold(PtySession *s, pid_t pid) {
     if (fd < 0) return -1;
     s->child_pid = pid;
     s->child_pidfd = fd;
+    s->exit_signal = 0;
     return 0;
 }
 
@@ -71,6 +72,7 @@ int pty_child_reap(PtySession *s, int block, int *exit_code) {
     }
     if (info.si_pid == 0) return 0;   /* WNOHANG, still running */
     if (exit_code) *exit_code = info.si_code == CLD_EXITED ? info.si_status : -1;
+    s->exit_signal = info.si_code == CLD_EXITED ? 0 : info.si_status;
     pty_child_release(s);
     return 1;
 }

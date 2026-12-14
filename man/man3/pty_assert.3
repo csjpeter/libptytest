@@ -63,10 +63,13 @@ the style \fImap\fP says, in \fIlegend\fP
 .TP
 .B ASSERT_WAIT_SCREEN, ASSERT_WAIT_REGION
 \fBpty_wait_region\fP(3) sees the exact picture within the timeout;
-otherwise the report shows the screen at the deadline
+otherwise the report shows the screen at the deadline, and the message
+says "the child closed the terminal first" when the child exited before the
+picture came
 .TP
 .B ASSERT_WAIT_REGION_STYLE
-\fBpty_wait_region_style\fP(3) sees the styles within the timeout
+\fBpty_wait_region_style\fP(3) sees the styles within the timeout; the
+closed terminal is named as for \fBASSERT_WAIT_REGION\fP
 .TP
 .B ASSERT_SCREEN_CONTAINS
 some row contains \fItext\fP
@@ -96,7 +99,13 @@ the cell's background colour is \fIcolor\fP
 the cursor is at (\fIrow\fP, \fIcol\fP)
 .TP
 .B ASSERT_EXIT_STATUS
-\fBpty_wait_exit\fP(3) returns \fIstatus\fP
+\fBpty_wait_exit\fP(3) returns \fIstatus\fP; otherwise the message names
+the cause: "killed by signal \fIN\fP", "did not exit within \fItimeout_ms\fP
+ms", or "there is no child to wait for"
+.PP
+Every \fBASSERT_CELL_\fP macro fails on a cell outside the screen ("is
+outside the \fIcols\fPx\fIrows\fP screen"): the inspection functions answer
+such a cell with the defaults, which would otherwise pass.
 .PP
 .B ASSERT_SCREEN_NOT_CONTAINS
 fails on a blank screen.

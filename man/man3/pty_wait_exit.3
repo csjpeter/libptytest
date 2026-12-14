@@ -1,11 +1,12 @@
 .TH PTY_WAIT_EXIT 3 2026-10-03 "libptytest 0.1" "libptytest Manual"
 .SH NAME
-pty_wait_exit \- wait for the program under test to exit by itself
+pty_wait_exit, pty_exit_signal \- wait for the program under test to exit by itself
 .SH SYNOPSIS
 .nf
 .B #include <ptytest.h>
 .PP
 .BI "int pty_wait_exit(PtySession *" s ", int " timeout_ms );
+.BI "int pty_exit_signal(PtySession *" s );
 .fi
 .SH DESCRIPTION
 .BR pty_wait_exit ()
@@ -40,6 +41,32 @@ ignores
 .BR SIGCHLD ):
 the exit status of a process that has since been given the same pid is
 never taken for the child's.
+.PP
+On \-1,
+.I errno
+says which:
+.B ETIMEDOUT
+the time ran out (the child still runs),
+.B ECANCELED
+the child was killed by a signal,
+.B ECHILD
+there is no child to wait for (never started, already reaped by this call
+or by someone else),
+.B EINVAL
+.I s
+is NULL.
+.PP
+.BR pty_exit_signal ()
+returns the number of the signal that killed the child, as the status that
+.BR pty_wait_exit ()
+reaped says, and 0 when the child exited by itself, has not been reaped yet,
+or
+.I s
+is NULL.
+.B ASSERT_EXIT_STATUS
+names the cause in its message: the signal, the timeout, or the missing
+child, so a crash of the program under test does not read as a slow one.
+.PP
 Assert the status, not only the output: a program that prints the right
 text and exits with 1 has failed.
 .SH EXAMPLE
@@ -47,6 +74,11 @@ text and exits with 1 has failed.
 pty_send_str(s, "q");
 ASSERT_EXIT_STATUS(s, 0, 3000);         /* see pty_assert(3) */
 ASSERT_SCREEN_CONTAINS(s, "Saved 3 messages");
+
+/* a child that may be killed: name the signal */
+pty_signal(s, SIGTERM);
+if (pty_wait_exit(s, 3000) == -1 && errno == ECANCELED)
+    printf("killed by signal %d\en", pty_exit_signal(s));
 .EE
 .SH SEE ALSO
 .BR pty_close (3),

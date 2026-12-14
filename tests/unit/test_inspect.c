@@ -73,6 +73,20 @@ static void test_contains(void) {
     ASSERT(!pty_screen_contains(s, "delta"), "screen has no delta");
     ASSERT(!pty_screen_contains(s, NULL), "NULL text is never found");
     ASSERT(!pty_row_contains(NULL, 0, "x"), "NULL session never contains");
+    ASSERT(!pty_row_contains(s, 3, "a") && !pty_row_contains(s, -1, "a"),
+           "a row outside the screen contains nothing");
+    ASSERT(pty_row_contains(s, 0, ""), "the empty text is in every row, as in strstr()");
+    ASSERT(!pty_row_contains(s, 1, "gamma "), "trailing blanks are not part of the row");
+    ASSERT(pty_row_contains(s, 1, "a g"), "a match across cells and a blank");
+    /* Wide characters: their empty second column is no part of the text. */
+    feed(s, "\r\n\xE6\x97\xA5\xE6\x9C\xAC x");
+    ASSERT(pty_row_contains(s, 2, "\xE6\x97\xA5\xE6\x9C\xAC x"), "wide characters are joined");
+    ASSERT(pty_row_contains(s, 2, "\xAC x"), "a match may start inside a cell's bytes");
+    ASSERT(!pty_row_contains(s, 2, "\xE6\x97\xA5 "), "the tail column is not a blank");
+    /* A combining mark shares its base's cell. */
+    feed(s, "\r\033[2Ke\xCC\x81t\xC3\xA9");
+    ASSERT(pty_row_contains(s, 2, "e\xCC\x81t\xC3\xA9"), "a cell with a combining mark");
+    ASSERT(!pty_row_contains(s, 2, "et"), "the mark stays between its base and the next cell");
     pty_close(s);
 }
 
@@ -381,6 +395,7 @@ typedef struct {
     int timeout_ms;
     int before;   /* the predicate on the screen as it was */
     int after;    /* the predicate after the fake port fed "done" */
+    int err;      /* errno of a failed wait; 0: ETIMEDOUT */
 } FakeWait;
 
 static FakeWait g_fake_wait;
@@ -393,7 +408,10 @@ static int fake_wait_until(PtySession *s, PtyPredicate pred, void *ctx, int time
     g_fake_wait.before = pred(s, ctx);
     feed(s, "\rdone ");
     g_fake_wait.after = pred(s, ctx);
-    return g_fake_wait.after ? 0 : -1;
+    if (g_fake_wait.after) return 0;
+    /* As the real port does: a failed wait says why. */
+    errno = g_fake_wait.err ? g_fake_wait.err : ETIMEDOUT;
+    return -1;
 }
 
 static void test_wait_region_through_port(void) {
@@ -419,6 +437,38 @@ static void test_wait_region_through_port(void) {
     memset(&g_fake_wait, 0, sizeof(g_fake_wait));
     ASSERT(pty_wait_region_style(s, NULL, st, NULL, 77, NULL, 0) == -1 && g_fake_wait.calls == 0,
            "no legend: no wait at all");
+    pty_close(s);
+}
+
+static void test_wait_region_keeps_cause(void) {
+    const char *const never[] = { "never", NULL };
+    errno = 0;
+    ASSERT(pty_wait_region(NULL, NULL, never, 10, NULL, 0) == -1 && errno == EINVAL,
+           "a NULL session: -1 with EINVAL, no crash");
+    static const PtyStyleKey plain[] = { { '.', 0, 0, 0 }, { 0, 0, 0, 0 } };
+    errno = 0;
+    ASSERT(pty_wait_region_style(NULL, NULL, never, plain, 10, NULL, 0) == -1 &&
+           errno == EINVAL, "a NULL session in the style wait: -1 with EINVAL");
+    PtySession *s = term(10, 2);
+    s->wait_until = fake_wait_until;
+    memset(&g_fake_wait, 0, sizeof(g_fake_wait));
+    g_fake_wait.err = EPIPE;
+    char report[2048];
+    errno = 0;
+    int r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 10, report, sizeof(report));
+    ASSERT(r == 1 && errno == EPIPE,
+           "a picture that never came because the child closed: the rows differ, errno EPIPE");
+    ASSERT_HAS(report, "never", "the report of the final comparison stays");
+    g_fake_wait.err = ETIMEDOUT;
+    errno = 0;
+    r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 10, NULL, 0);
+    ASSERT(r == 1 && errno == ETIMEDOUT, "the time ran out: errno ETIMEDOUT");
+    const char *const bold_map[] = { "B", NULL };
+    static const PtyStyleKey bold_key[] = { { 'B', PTY_ATTR_BOLD, 0, 0 }, { 0, 0, 0, 0 } };
+    g_fake_wait.err = EPIPE;
+    errno = 0;
+    r = pty_wait_region_style(s, &PTY_REGION(0, 0, 1, 1), bold_map, bold_key, 10, NULL, 0);
+    ASSERT(r == 1 && errno == EPIPE, "the style wait keeps the cause too");
     pty_close(s);
 }
 
@@ -861,6 +911,12 @@ static void fail_cell_bg(void)               { ASSERT_CELL_BG(g_s, 0, 0, PTY_BG_
 static void fail_cursor(void)                { ASSERT_CURSOR(g_s, 1, 1); }
 static void fail_wait_for(void)              { ASSERT_WAIT_FOR(g_s, "zzz", 10); }
 static void fail_exit_status(void)           { ASSERT_EXIT_STATUS(g_s, 0, 10); }
+/* A cell outside the screen: the defaults it reads as must not pass. */
+static void fail_cell_attr_outside(void)     { ASSERT_CELL_ATTR(g_s, -1, 0, 0); }
+static void fail_cell_attr_eq_outside(void)  { ASSERT_CELL_ATTR_EQ(g_s, 99, 99, 0); }
+static void fail_cell_text_outside(void)     { ASSERT_CELL_TEXT(g_s, 2, 0, ""); }
+static void fail_cell_fg_outside(void)       { ASSERT_CELL_FG(g_s, 0, 10, PTY_COLOR_DEFAULT); }
+static void fail_cell_bg_outside(void)       { ASSERT_CELL_BG(g_s, 0, -1, PTY_COLOR_DEFAULT); }
 static void fail_wait_screen(void) {
     const char *const expected[] = { "abd", NULL };
     ASSERT_WAIT_SCREEN(g_s, expected, 10);
@@ -881,6 +937,17 @@ static FILE *g_capture;
 #undef PTY_ASSERT_OUT
 #define PTY_ASSERT_OUT g_capture
 static void fail_wait_for_captured(void) { ASSERT_WAIT_FOR(g_s, "zzz", 10); }
+static void fail_exit_status_captured(void) { ASSERT_EXIT_STATUS(g_s, 0, 10); }
+static void fail_wait_region_captured(void) {
+    const char *const expected[] = { "zzz", NULL };
+    ASSERT_WAIT_REGION(g_s, PTY_REGION(0, 0, 1, 10), expected, 10);
+}
+static void fail_wait_style_captured(void) {
+    const char *const map[] = { "B", NULL };
+    static const PtyStyleKey key[] = { { 'B', PTY_ATTR_BOLD, 0, 0 }, { 0, 0, 0, 0 } };
+    ASSERT_WAIT_REGION_STYLE(g_s, PTY_REGION(0, 0, 1, 1), map, key, 10);
+}
+static void fail_cell_attr_eq_outside_captured(void) { ASSERT_CELL_ATTR_EQ(g_s, 99, 99, 0); }
 #undef PTY_ASSERT_OUT
 #define PTY_ASSERT_OUT stdout
 
@@ -893,6 +960,25 @@ static int must_fail(void (*fn)(void)) {
     g_tests_failed = failed;
     g_tests_run = run;
     return ok;
+}
+
+/* must_fail() with the message in a buffer.  @return the message (free()
+ * it) when @p fn failed exactly once, else NULL. */
+static char *captured(void (*fn)(void)) {
+    char *said = NULL;
+    size_t said_len = 0;
+    g_capture = open_memstream(&said, &said_len);
+    if (!g_capture) {
+        perror("open_memstream");
+        return NULL;
+    }
+    int failed = must_fail(fn);
+    fclose(g_capture);
+    if (!failed) {
+        free(said);
+        return NULL;
+    }
+    return said;
 }
 
 static void test_assertions_can_fail(void) {
@@ -922,17 +1008,47 @@ static void test_assertions_can_fail_body(void) {
     ASSERT(must_fail(fail_cell_bg), "CELL_BG fails");
     ASSERT(must_fail(fail_cursor), "CURSOR fails");
     ASSERT(must_fail(fail_wait_for), "WAIT_FOR fails");
-    char *said = NULL;
-    size_t said_len = 0;
-    g_capture = open_memstream(&said, &said_len);
-    ASSERT(g_capture != NULL, "open_memstream");
-    int wait_failed = must_fail(fail_wait_for_captured);
-    fclose(g_capture);
-    ASSERT(wait_failed, "WAIT_FOR fails without a child");
+    char *said = captured(fail_wait_for_captured);
+    ASSERT(said != NULL, "WAIT_FOR fails without a child");
     ASSERT_HAS(said, "failed: the child closed the terminal",
                "a session without a child reads as closed, not as slow");
     free(said);
     ASSERT(must_fail(fail_exit_status), "EXIT_STATUS fails without a child");
+    ASSERT(must_fail(fail_cell_attr_outside), "CELL_ATTR fails outside the screen");
+    ASSERT(must_fail(fail_cell_attr_eq_outside), "CELL_ATTR_EQ fails outside the screen");
+    ASSERT(must_fail(fail_cell_text_outside), "CELL_TEXT fails outside the screen");
+    ASSERT(must_fail(fail_cell_fg_outside), "CELL_FG fails outside the screen");
+    ASSERT(must_fail(fail_cell_bg_outside), "CELL_BG fails outside the screen");
+    said = captured(fail_cell_attr_eq_outside_captured);
+    ASSERT(said != NULL, "CELL_ATTR_EQ fails outside the screen (captured)");
+    ASSERT_HAS(said, "cell (99,99) is outside the 10x2 screen", "the message names the screen");
+    free(said);
+    said = captured(fail_exit_status_captured);
+    ASSERT(said != NULL, "EXIT_STATUS fails without a child (captured)");
+    ASSERT_HAS(said, "there is no child to wait for", "no child reads as missing, not as slow");
+    free(said);
+    /* The wait macros through the fake port: the closed terminal is named. */
+    int (*real_port)(PtySession *, PtyPredicate, void *, int) = g_s->wait_until;
+    g_s->wait_until = fake_wait_until;
+    memset(&g_fake_wait, 0, sizeof(g_fake_wait));
+    g_fake_wait.err = EPIPE;
+    said = captured(fail_wait_region_captured);
+    ASSERT(said != NULL, "WAIT_REGION fails when the child closed");
+    ASSERT_HAS(said, "awaited region differs: the child closed the terminal first:",
+               "a closed terminal reads as closed, not as a wrong screen");
+    free(said);
+    said = captured(fail_wait_style_captured);
+    ASSERT(said != NULL, "WAIT_REGION_STYLE fails when the child closed");
+    ASSERT_HAS(said, "awaited style differs: the child closed the terminal first:",
+               "the style wait names the closed terminal too");
+    free(said);
+    g_fake_wait.err = ETIMEDOUT;
+    said = captured(fail_wait_region_captured);
+    ASSERT(said != NULL, "WAIT_REGION fails on a timeout");
+    ASSERT_HAS(said, "awaited region differs from the expectation:", "a timeout reads as before");
+    ASSERT(strstr(said, "closed") == NULL, "a timeout does not name a closed terminal");
+    free(said);
+    g_s->wait_until = real_port;
     ASSERT(must_fail(fail_screen_eq), "SCREEN_EQ fails on one changed cell");
     ASSERT(must_fail(fail_wait_screen), "WAIT_SCREEN fails on a timeout");
     ASSERT(must_fail(fail_region_style), "REGION_STYLE fails on a wrong style");
@@ -957,6 +1073,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_report_context_gap),
         TEST_CASE(test_style_compare),
         TEST_CASE(test_wait_region_through_port),
+        TEST_CASE(test_wait_region_keeps_cause),
         TEST_CASE(test_wait_region_without_child),
         TEST_CASE(test_save_evidence),
         TEST_CASE(test_evidence_refuses_symlinks_and_open_dirs),

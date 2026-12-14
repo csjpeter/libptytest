@@ -53,7 +53,23 @@ Otherwise the result of the final comparison: the number of differing
 rows, or \-1 for an invalid region or expectation (also for a NULL
 .I legend
 in
-.BR pty_wait_region_style ()).
+.BR pty_wait_region_style ()),
+and \-1 with
+.I errno
+set to
+.B EINVAL
+for a NULL session.
+When the region still differs,
+.I errno
+says why the wait ended:
+.B ETIMEDOUT
+when the time ran out,
+.B EPIPE
+when the child closed the terminal first;
+.B ASSERT_WAIT_REGION
+and
+.B ASSERT_WAIT_REGION_STYLE
+name the closed terminal in their message.
 .SH EXAMPLE
 .EX
 pty_send_key(s, PTY_KEY_ENTER);

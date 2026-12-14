@@ -266,6 +266,9 @@ void pty_set_close_grace(PtySession *s, int ms) {
     if (s) s->close_grace_ms = ms > 0 ? ms : 0;
 }
 
+/** How long pty_close() waits after SIGTERM before it sends SIGKILL. */
+#define PTY_CLOSE_TERM_MS 2000
+
 /* Polls for the child's exit for up to @p ms; returns 1 once it is gone
  * (reaped here, or by someone else). */
 static int reap_within(PtySession *s, int ms) {
@@ -284,6 +287,20 @@ static int reap_within(PtySession *s, int ms) {
     }
 }
 
+/* A kill is loud: the test's output says which child was killed and after
+ * how long, so a program that ignores SIGTERM does not pass unnoticed. */
+static void kill_loudly(PtySession *s) {
+    fprintf(stderr, "libptytest: pty_close: child %d did not exit within %d ms"
+            " of SIGTERM; sending SIGKILL\n", (int)s->child_pid, PTY_CLOSE_TERM_MS);
+    if (pty_child_signal(s, SIGKILL) < 0 && errno != ESRCH)
+        fprintf(stderr, "libptytest: pty_close: SIGKILL to child %d failed: %s\n",
+                (int)s->child_pid, strerror(errno));
+    pid_t pid = s->child_pid;
+    if (pty_child_reap(s, 1, NULL) < 0 && errno != ECHILD)
+        fprintf(stderr, "libptytest: pty_close: reaping child %d failed: %s\n",
+                (int)pid, strerror(errno));
+}
+
 void pty_close(PtySession *s) {
     if (!s) return;
 
@@ -296,14 +313,12 @@ void pty_close(PtySession *s) {
         if (s->close_grace_ms > 0) reap_within(s, s->close_grace_ms);
         if (s->child_pidfd >= 0) {
             if (pty_child_signal(s, SIGTERM) == 0)
-                reap_within(s, 2000);   /* poll rather than assume a delay */
+                reap_within(s, PTY_CLOSE_TERM_MS);   /* poll rather than assume a delay */
             else
                 pty_child_reap(s, 0, NULL);   /* gone: reap it or let it go */
         }
-        if (s->child_pidfd >= 0) {   /* ignored SIGTERM, or wedged */
-            pty_child_signal(s, SIGKILL);
-            pty_child_reap(s, 1, NULL);
-        }
+        if (s->child_pidfd >= 0)   /* ignored SIGTERM, or wedged */
+            kill_loudly(s);
         pty_child_release(s);
     }
 
@@ -512,19 +527,53 @@ char *pty_row_text(PtySession *s, int row, char *buf, size_t size) {
     return buf;
 }
 
-static size_t row_buf_size(PtySession *s) {
-    return (size_t)s->cols * PTY_CELL_BYTES + 1;
+
+/* The cells of row @p row up to its trimmed end, as pty_row_text() gives
+ * the text: trailing blanks (and the empty tails of wide characters among
+ * them) are not part of it. */
+static int row_end(PtySession *s, int row) {
+    const PtyCell *cells = &s->screen->cells[row * s->cols];
+    int end = s->cols;
+    while (end > 0 && (cells[end - 1].ch[0] == '\0' ||
+                       strcmp(cells[end - 1].ch, " ") == 0))
+        end--;
+    return end;
+}
+
+/* The cells of one row up to its trimmed end. */
+typedef struct {
+    const PtyCell *cells;
+    int end;
+} RowCells;
+
+/* Does the row text, from byte @p off of cell @p col on, begin with
+ * @p text?  The cells are read as one joined string, as pty_row_text()
+ * would join them. */
+static int text_at(RowCells row, int col, size_t off, const char *text) {
+    while (*text) {
+        while (col < row.end && row.cells[col].ch[off] == '\0') {
+            col++;
+            off = 0;
+        }
+        if (col >= row.end || row.cells[col].ch[off] != *text) return 0;
+        off++;
+        text++;
+    }
+    return 1;
 }
 
 int pty_row_contains(PtySession *s, int row, const char *text) {
-    if (!s || !s->screen || !text) return 0;
-    size_t size = row_buf_size(s);
-    char *buf = malloc(size);
-    if (!buf) return 0;
-    pty_row_text(s, row, buf, size);
-    int found = strstr(buf, text) != NULL;
-    free(buf);
-    return found;
+    if (!s || !s->screen || !text || row < 0 || row >= s->rows) return 0;
+    /* Straight on the cells, with no buffer: an allocation that fails here
+     * would read as "not found", and pass ASSERT_SCREEN_NOT_CONTAINS. */
+    if (!*text) return 1;
+    RowCells cells = { &s->screen->cells[row * s->cols], row_end(s, row) };
+    for (int c = 0; c < cells.end; c++) {
+        /* A match may start at any byte of a cell, as strstr() would. */
+        for (size_t b = 0; cells.cells[c].ch[b]; b++)
+            if (text_at(cells, c, b, text)) return 1;
+    }
+    return 0;
 }
 
 int pty_screen_contains(PtySession *s, const char *text) {
@@ -544,61 +593,56 @@ int pty_screen_is_blank(PtySession *s) {
     return 1;
 }
 
+/* Appends what fits of @p text to @p buf (of @p size, *@p pos used), cut at
+ * a character boundary.  @return 1 when all of it fit, 0 when the buffer is
+ * full. */
+static int put_text(char *buf, size_t size, size_t *pos, const char *text) {
+    size_t len = strlen(text), room = size - 1 - *pos;
+    size_t n = len;
+    if (n > room) {
+        n = room;
+        while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) n--;
+    }
+    memcpy(buf + *pos, text, n);
+    *pos += n;
+    return n == len;
+}
+
 char *pty_screen_text(PtySession *s, char *buf, size_t size) {
     if (!buf || size == 0) return buf;
     buf[0] = '\0';
     if (!s || !s->screen) return buf;
-    size_t rsize = row_buf_size(s);
-    /* Zeroed: the truncation below looks one byte past a short row's text. */
-    char *row = calloc(rsize, 1);
-    if (!row) return buf;
+    /* Straight from the cells, with no buffer of its own: an allocation that
+     * fails here would read as an empty screen. */
     size_t pos = 0;
-    for (int r = 0; r < s->rows; r++) {
-        pty_row_text(s, r, row, rsize);
-        size_t len = strlen(row);
-        size_t need = len + (r + 1 < s->rows ? 1 : 0);
-        if (pos + need >= size) {
-            /* Truncate at a character boundary rather than mid-sequence. */
-            size_t room = size - 1 - pos;
-            while (room > 0 && ((unsigned char)row[room] & 0xC0) == 0x80) room--;
-            memcpy(buf + pos, row, room);
-            pos += room;
-            break;
-        }
-        memcpy(buf + pos, row, len);
-        pos += len;
-        if (r + 1 < s->rows) buf[pos++] = '\n';
+    int full = 0;
+    for (int r = 0; r < s->rows && !full; r++) {
+        const PtyCell *cells = &s->screen->cells[r * s->cols];
+        int end = row_end(s, r);
+        for (int c = 0; c < end && !full; c++)
+            full = !put_text(buf, size, &pos, cells[c].ch);
+        if (!full && r + 1 < s->rows) full = !put_text(buf, size, &pos, "\n");
     }
     buf[pos] = '\0';
-    free(row);
     return buf;
 }
 
 void pty_screen_dump(PtySession *s, FILE *fp) {
     if (!s || !s->screen || !fp) return;
-    size_t rsize = row_buf_size(s);
-    char *row = malloc(rsize);
-    if (!row) return;
+    /* Cell by cell, with no buffer: a failed allocation must not leave the
+     * failure message without its screen. */
     fprintf(fp, "    +");
     for (int c = 0; c < s->cols; c++) fputc(c % 10 == 0 ? '0' + (c / 10) % 10 : '-', fp);
     fprintf(fp, "+\n");
     for (int r = 0; r < s->rows; r++) {
         /* Untrimmed, so the frame shows where the row really ends. */
-        size_t p = 0;
-        for (int c = 0; c < s->cols; c++) {
-            const char *ch = s->screen->cells[r * s->cols + c].ch;
-            size_t len = strlen(ch);
-            if (p + len >= rsize) break;
-            memcpy(row + p, ch, len);
-            p += len;
-        }
-        row[p] = '\0';
-        fprintf(fp, "%3d |%s|\n", r, row);
+        fprintf(fp, "%3d |", r);
+        for (int c = 0; c < s->cols; c++) fputs(s->screen->cells[r * s->cols + c].ch, fp);
+        fputs("|\n", fp);
     }
     fprintf(fp, "    +");
     for (int c = 0; c < s->cols; c++) fputc('-', fp);
     fprintf(fp, "+\n    cursor at row %d, col %d (%s)\n",
             s->screen->cur_row, s->screen->cur_col,
             s->screen->cursor_visible ? "visible" : "hidden");
-    free(row);
 }

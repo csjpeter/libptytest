@@ -22,6 +22,7 @@
 
 #include "pty_internal.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -925,12 +926,27 @@ static int region_matches(PtySession *s, void *ctx) {
     return r <= 0;
 }
 
+/* The last comparison decides the result; when it still differs, errno is
+ * the wait's own cause (ETIMEDOUT, or EPIPE: the child closed the terminal),
+ * not whatever the comparison left in it. */
+static int kept_cause(int compared, int waited, int wait_errno) {
+    if (compared > 0 && waited != 0) errno = wait_errno;
+    return compared;
+}
+
 int pty_wait_region(PtySession *s, const PtyRegion *reg,
                     const char *const expected[], int timeout_ms,
                     char *report, size_t report_size) {
     RegionWait w = { reg, expected, NULL };
-    s->wait_until(s, region_matches, &w, timeout_ms);
-    return pty_region_compare(s, reg, expected, report, report_size);
+    if (!s || !s->wait_until) {
+        if (report && report_size) report[0] = '\0';
+        errno = EINVAL;
+        return -1;
+    }
+    int waited = s->wait_until(s, region_matches, &w, timeout_ms);
+    int e = errno;
+    int r = pty_region_compare(s, reg, expected, report, report_size);
+    return kept_cause(r, waited, e);
 }
 
 int pty_wait_region_style(PtySession *s, const PtyRegion *reg,
@@ -938,10 +954,13 @@ int pty_wait_region_style(PtySession *s, const PtyRegion *reg,
                           const PtyStyleKey legend[], int timeout_ms,
                           char *report, size_t report_size) {
     RegionWait w = { reg, expected, legend };
-    if (!legend) {
+    if (!s || !s->wait_until || !legend) {
         if (report && report_size) report[0] = '\0';
+        errno = EINVAL;
         return -1;
     }
-    s->wait_until(s, region_matches, &w, timeout_ms);
-    return pty_region_compare_style(s, reg, expected, legend, report, report_size);
+    int waited = s->wait_until(s, region_matches, &w, timeout_ms);
+    int e = errno;
+    int r = pty_region_compare_style(s, reg, expected, legend, report, report_size);
+    return kept_cause(r, waited, e);
 }

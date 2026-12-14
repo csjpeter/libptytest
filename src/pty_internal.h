@@ -153,6 +153,7 @@ struct PtySession {
     PtyScreen *screen;
     PtyEnvVar *env;
     size_t     env_count;
+    int        exit_signal;   /**< the signal of the last reaped status, 0: none */
 };
 
 /* ── The session's child (pty_child.c) ──────────────────────────────── */
@@ -167,7 +168,8 @@ void pty_child_release(PtySession *s);
  *  child is held, or it has been reaped).  A reused pid is never signalled. */
 int  pty_child_signal(PtySession *s, int sig);
 /** Reaps the held child; @p block waits for it to exit.  @return 1 reaped
- *  (@p exit_code, if not NULL: 0..255, or -1 when killed by a signal), 0 still
+ *  (@p exit_code, if not NULL: 0..255, or -1 when killed by a signal, whose
+ *  number goes to s->exit_signal), 0 still
  *  running (only when !block), -1 with errno (ECHILD: none held, or reaped by
  *  someone else).  On 1 and -1 the child is released. */
 int  pty_child_reap(PtySession *s, int block, int *exit_code);

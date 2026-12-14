@@ -16,7 +16,7 @@ branches	src/pty_screen.c	pty_screen_feed	56	past the check when the list was ma
 branches	src/pty_screen.c	pty_screen_resize	17	past the check when the list was made
 branches	src/pty_screen.c	put_char	26	past the check when the list was made
 branches	src/pty_session.c	pty_send_key	33	past the check when the list was made
-branches	tests/pty/pty_fixture.c	main	26	past the check when the list was made
+branches	tests/pty/pty_fixture.c	main	20	past the check when the list was made
 depth	src/pty_compare.c	layout_row	4	past the check when the list was made
 depth	src/pty_compare.c	pty_region_compare_style	4	past the check when the list was made
 depth	src/pty_compare.c	text_notes	5	past the check when the list was made
@@ -43,9 +43,9 @@ flawfinder	src/pty_screen.c	memcpy	2	past the check when the list was made
 flawfinder	src/pty_screen.c	strlen	2	past the check when the list was made
 flawfinder	src/pty_session.c	execvp	1	past the check when the list was made
 flawfinder	src/pty_session.c	getenv	1	past the check when the list was made
-flawfinder	src/pty_session.c	memcpy	4	past the check when the list was made
+flawfinder	src/pty_session.c	memcpy	2	past the check when the list was made
 flawfinder	src/pty_session.c	read	1	past the check when the list was made
-flawfinder	src/pty_session.c	strlen	5	past the check when the list was made
+flawfinder	src/pty_session.c	strlen	4	past the check when the list was made
 flawfinder	src/pty_session.c	usleep	1	past the check when the list was made
 flawfinder	src/pty_sync.c	char	1	past the check when the list was made
 flawfinder	src/pty_sync.c	read	1	past the check when the list was made
