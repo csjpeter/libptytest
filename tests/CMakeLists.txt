@@ -114,3 +114,9 @@ add_dependencies(functional_test_api pty_helper_pty-fixture)
 # PTY-57: a pid the kernel reaped and gave to another process is never hit;
 # the suite makes a user and pid namespace of its own to choose the pid.
 project_test(functional test_reused_pid SOURCES functional/test_reused_pid.c LIBS ptytest)
+
+# PTY-59: the fuzz targets of tests/fuzz/ build with tests/fuzz/build, and every seed and stored crash input ends normally.
+project_test(functional test_fuzz_replay SOURCES security/test_fuzz_replay.c LIBS ptytest TIMEOUT 240)
+target_compile_definitions(functional_test_fuzz_replay PRIVATE
+    PTY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    PTY_TEST_CC="${CMAKE_C_COMPILER}")
