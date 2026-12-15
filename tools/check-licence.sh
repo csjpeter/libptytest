@@ -13,7 +13,7 @@
 #   <one line: what the file is>
 #
 # Applies to every tracked file except LICENSE, .gitignore, Markdown documents
-# and man pages (policies/source-header-model.md, "Where it applies").
+# and man pages, and the raw fuzz inputs under tests/fuzz/seeds and crashes (policies/source-header-model.md, "Where it applies").
 #
 # Declarations: LICENSE is the GNU GPL version 3 text; the Debian copyright
 # file in CMakeLists.txt, the RPM licence field and README.md say the same
@@ -101,6 +101,7 @@ check() {
     for f in "${files[@]}"; do
         case "$f" in
             LICENSE|.gitignore|*.md|man/*) continue ;;
+            tests/fuzz/seeds/*|tests/fuzz/crashes/*) continue ;; # raw fuzz inputs: bytes, no header possible
         esac
         [ -f "$dir/$f" ] || continue
         why="$(header_problem "$dir/$f")"
