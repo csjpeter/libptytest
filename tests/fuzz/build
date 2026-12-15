@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Peter Csaszar (Császár Péter)
+# Created: 2026-12-15
+# PTY-59: builds every fuzz target into OUTDIR with $CC (the security sweep: afl-cc; the replay of gate 1: cc).  Usage: build OUTDIR
+# Run from the repository root.  Each target links the library sources, so the instrumented build sees the parsers.
+set -eu
+out=${1:?output directory}
+mkdir -p "$out"
+for t in screen grace; do
+    # shellcheck disable=SC2086
+    ${CC:-cc} -std=gnu11 -g -O1 ${FUZZ_CFLAGS:-} -DPTYTEST_VERSION_STRING='"fuzz"' -Isrc -Iinclude -Itests/fuzz \
+        "tests/fuzz/fuzz_$t.c" src/*.c -lutil -o "$out/fuzz_$t"
+done
