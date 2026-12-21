@@ -32,7 +32,7 @@ int g_tests_failed = 0;
 static PtySession *show(int cols, int rows, const char *bytes) {
     const char *argv[] = { PTY_FIXTURE, "print", bytes, NULL };
     PtySession *s = test_pty_start(cols, rows, argv);
-    int st = pty_wait_exit(s, 5000);
+    int st = pty_wait_exit(s, TEST_NO_LIMIT);
     if (st != 0) {
         printf("  [FATAL] the fixture exited with %d\n", st);
         exit(EXIT_FAILURE);
@@ -225,9 +225,9 @@ static void test_answers_through_the_pty(void) {
     const char *argv[] = { PTY_FIXTURE, "dsr", NULL };
     PtySession *s = pty_open(40, 10);
     ASSERT(s != NULL, "pty_open");
-    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
-    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", TEST_WAIT_MS);
-    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
+    ASSERT(pty_run(s, argv) == 0, "pty_run");
+    ASSERT_WAIT_FOR(s, "REPLY:ESC[5;10R", TEST_NO_LIMIT);
+    ASSERT_EXIT_STATUS(s, 0, TEST_NO_LIMIT);
     pty_close(s);
 }
 
@@ -327,16 +327,16 @@ static void test_waiting_for_a_picture(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
     PtySession *s = pty_open(20, 8);
     ASSERT(s != NULL, "pty_open");
-    ASSERT(test_pty_run(s, argv) == 0, "pty_run");
+    ASSERT(pty_run(s, argv) == 0, "pty_run");
     const char *const status[] = { "status: ok", NULL };
-    ASSERT_WAIT_REGION(s, PTY_REGION(6, 0, 1, 0), status, TEST_WAIT_MS);
+    ASSERT_WAIT_REGION(s, PTY_REGION(6, 0, 1, 0), status, TEST_NO_LIMIT);
     const char *const never[] = { "status: broken", NULL };
     char report[4096];
-    ASSERT(pty_wait_region(s, &PTY_REGION(6, 0, 1, 0), never, 200, report,
+    ASSERT(pty_wait_region(s, &PTY_REGION(6, 0, 1, 0), never, 0, report,
                            sizeof(report)) == 1, "the wait times out");
     ASSERT_HAS(report, "+    6 |status: ok", "and shows the screen at the deadline");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_NO_LIMIT);
     pty_close(s);
 }
 
@@ -406,5 +406,5 @@ int main(int argc, char **argv) {
     };
     return test_run_suite("PTY render and report tests", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          60, 100, argc, argv);
+                          60, argc, argv);
 }

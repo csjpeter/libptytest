@@ -862,5 +862,5 @@ int main(int argc, char **argv) {
     };
     return test_run_suite("emulator unit tests", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          280, 60, argc, argv);
+                          280, argc, argv);
 }

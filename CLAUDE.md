@@ -85,7 +85,9 @@ Tests are declared one per line in `tests/CMakeLists.txt` as
 - **Every source file and script has the four-line header** (SPDX tag,
   copyright, `Created:` date, purpose); `./manage.sh licence` checks it.
 - Source, comments and documentation are in English.
-- A test that measures time calls `wait_for_quiet_machine()` first; no sleep in
+- No test measures time, waits for a quiet machine or gives a wait a limit of
+  its own: pass `TEST_NO_LIMIT`; `0` or `TEST_LIMIT_MS` only where the library's
+  limit is what is tested (policies/test-strategies-model.md).  No sleep in
   test code outside `tests/common/test_helpers.h` (`./manage.sh test-sleeps`);
   scratch files of the check scripts go under `build/_selftest/`.
 - C11, no external test framework, no dependencies beyond libc (+ libutil).

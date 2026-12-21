@@ -70,8 +70,7 @@ static void chain_fail(const char *what) {
  * a pid namespace (its children are in the pid namespace); the init mounts a
  * /proc of the new namespace in a mount namespace of its own, so that
  * ns_last_pid is writable and /proc/self is the suite.  The suite is not the
- * init: an init ignores the signals it has no handler for, the suite's alarm
- * included.  Each process exits with the status of the next. */
+ * init: an init ignores the signals it has no handler for.  Each process exits with the status of the next. */
 static void enter_pid_namespace(void) {
     char map[64];
     int uid = (int)getuid(), gid = (int)getgid();
@@ -174,11 +173,10 @@ static void set_scene(Scene *sc, char mode) {
     ASSERT(sc->s != NULL, "pty_open");
     const char *argv[] = { "true", NULL };
     ASSERT(next_pid_is(300) == 0, "the next pid can be chosen");
-    int r = test_pty_run(sc->s, argv);
+    int r = pty_run(sc->s, argv);
     ASSERT(r == 0, "pty_run(true)");
     sc->old = last_pid();   /* pty_run's fork is the last one */
-    ASSERT(test_wait_cond(pid_gone, &sc->old, TEST_WAIT_MS) == 0,
-           "the session's child is reaped by the kernel");
+    test_wait_cond(pid_gone, &sc->old);   /* the kernel reaps the session's child */
     signal(SIGCHLD, SIG_DFL);   /* the victim is waited for by the test */
 
     int p[2];
@@ -252,7 +250,7 @@ static void test_wait_exit_spares_reused_pid(void) {
     Scene sc;
     set_scene(&sc, 'x');
     if (!sc.ready) return;
-    int code = pty_wait_exit(sc.s, TEST_WAIT_MS);
+    int code = pty_wait_exit(sc.s, TEST_NO_LIMIT);
     ASSERT(code == -1, "pty_wait_exit() does not report the victim's exit status");
     int status = 0;
     pid_t r = waitpid(sc.victim, &status, 0);
@@ -271,5 +269,5 @@ int main(int argc, char **argv) {
     if (!(argc > 1 && strcmp(argv[1], "-l") == 0)) enter_pid_namespace();
     return test_run_suite("Reused pid tests (PTY-57)", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          16, 100, argc, argv);
+                          16, argc, argv);
 }

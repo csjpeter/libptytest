@@ -10,17 +10,17 @@ file lists the suites in the serial order. Nothing needs the devboard.
 
 The `scripts` step of `check` runs its independent checks through a queue of
 the same width, each with its own output and scratch directory
-(`build/_selftest/`).  Timing tests and every start of a PTY child wait for a
-quiet machine (`wait_for_quiet_machine()`, `test_pty_run()`).  The waits of a
-suite share one budget of 300 s, below the suite timeout (600 s, and 480 s in
-`tests/CMakeLists.txt`).
+(`build/_selftest/`).  No test waits for a quiet machine or measures time
+(policies/test-strategies-model.md).  A wait has no limit of its own; one hang
+limit of 300 s per test (`TEST_HANG_S`) names the wait it ends, below the suite
+timeout (600 s, also in `tests/CMakeLists.txt`).
 
 ## Suites that need a real process or a shared resource
 
 | suite | real process | shared resource | verdict |
 |---|---|---|---|
-| unit/test_screen, unit/test_inspect, unit/test_wait, unit/test_quiet | none (in-process emulator) | none | parallel |
-| pty/test_session, pty/test_render | the `pty-fixture` helper, `cat`, `sh`, `sleep` on a private PTY | none | parallel |
+| unit/test_screen, unit/test_inspect, unit/test_wait | none (in-process emulator) | none | parallel |
+| pty/test_session, pty/test_render, pty/test_hang | the `pty-fixture` helper, `cat`, `sh` on a private PTY | none | parallel |
 | pty/test_tiny_menu | the `tiny-menu` helper on a private PTY | none | parallel |
 | functional/test_api | the `pty-fixture` helper on a private PTY | none | parallel |
 
@@ -37,8 +37,8 @@ would be added (`needs: NAME`): the queue then holds a lock of that name.
   `evidence-<pid>` under it.
 - The run directory of a suite is `build/<tree>/tests`; no suite writes there.
 - No order dependence: a suite starts no other, reads no file of another.
-- No wall clock dependence: every wait is a condition with a deadline
-  (`pty_sync.c`), not a fixed sleep.
+- No wall clock dependence: every wait is for an event, with no limit of its
+  own (`TEST_NO_LIMIT`).
 
 ## Measured (PTY-44, 8 cores, three runs each, wall seconds, same machine)
 

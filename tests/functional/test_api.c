@@ -26,7 +26,7 @@ int g_tests_failed = 0;
 static PtySession *print_and_finish(int cols, int rows, const char *bytes) {
     const char *argv[] = { PTY_FIXTURE, "print", bytes, NULL };
     PtySession *s = test_pty_start(cols, rows, argv);
-    if (pty_wait_exit(s, TEST_WAIT_MS) != 0) {
+    if (pty_wait_exit(s, TEST_NO_LIMIT) != 0) {
         printf("  [FATAL] fixture print did not exit cleanly\n");
         exit(EXIT_FAILURE);
     }
@@ -66,7 +66,7 @@ static int drained_all(void *ctx) {
 static void test_drain(void) {
     const char *argv[] = { PTY_FIXTURE, "print", "drained", NULL };
     DrainCtx d = { test_pty_start(20, 3, argv), 0, 0 };
-    ASSERT(test_wait_cond(drained_all, &d, TEST_WAIT_MS) == 0, "the drained text arrives");
+    test_wait_cond(drained_all, &d);   /* the drained text arrives */
     ASSERT(!d.failed, "drain does not fail");
     ASSERT(d.total >= 7, "drain returned the bytes it read");
     ASSERT_SCREEN_CONTAINS(d.s, "drained");
@@ -113,7 +113,7 @@ static void test_screen_compare(void) {
 static void test_dump_ansi_roundtrip(void) {
     const char *argv[] = { PTY_FIXTURE, "frame", NULL };
     PtySession *s = test_pty_start(20, 8, argv);
-    ASSERT_WAIT_FOR(s, "status: ok", TEST_WAIT_MS);
+    ASSERT_WAIT_FOR(s, "status: ok", TEST_NO_LIMIT);
     char *dump = NULL;
     size_t dump_len = 0;
     FILE *fp = open_memstream(&dump, &dump_len);
@@ -142,7 +142,7 @@ static void test_dump_ansi_roundtrip(void) {
     free(dump);
     pty_close(copy);
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_NO_LIMIT);
     pty_close(s);
 }
 
@@ -159,7 +159,7 @@ static void test_wait_region_style(void) {
         NULL
     };
     char report[2048];
-    ASSERT(pty_wait_region_style(s, &box, good, legend, TEST_WAIT_MS,
+    ASSERT(pty_wait_region_style(s, &box, good, legend, TEST_NO_LIMIT,
                                  report, sizeof(report)) == 0, "styles match");
     const char *const bad[] = {
         "............",
@@ -168,11 +168,11 @@ static void test_wait_region_style(void) {
         "............",
         NULL
     };
-    ASSERT(pty_wait_region_style(s, &box, bad, legend, 200,
+    ASSERT(pty_wait_region_style(s, &box, bad, legend, 0,
                                  report, sizeof(report)) == 1, "one differing row");
     ASSERT(report[0] != '\0', "timeout leaves a report saying why");
     pty_send_str(s, "q");
-    ASSERT_EXIT_STATUS(s, 0, TEST_WAIT_MS);
+    ASSERT_EXIT_STATUS(s, 0, TEST_NO_LIMIT);
     pty_close(s);
 }
 
@@ -212,5 +212,5 @@ int main(int argc, char **argv) {
     };
     return test_run_suite("Functional API tests", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          30, 100, argc, argv);
+                          30, argc, argv);
 }

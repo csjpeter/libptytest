@@ -35,7 +35,7 @@ PACKAGE_DIR="$BUILD_DIR/packages"
 RESULT_DIR="${MANAGE_RESULT_DIR:-$BUILD_DIR/result}"
 
 # A suite that runs longer than this is a timeout (seconds).
-# Larger than the quiet-wait budget of a suite (tests/common) plus its alarm.
+# Above the hang limit of one test (TEST_HANG_S in tests/common).
 SUITE_TIMEOUT="${MANAGE_SUITE_TIMEOUT:-600}"
 
 # One line per run of a verb: "<UTC time> <verb> <seconds>s <ok|fail>".  The

@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
         TEST_CASE(test_replay_sees_a_crash),
     };
     snprintf(outdir, sizeof outdir, "%s/fuzz-replay-%d", PTY_TEST_TMPDIR, (int)getpid());
-    int rc = test_run_suite("Fuzz replay tests (PTY-59)", tests, sizeof tests / sizeof *tests, 8, 200, argc, argv);
+    int rc = test_run_suite("Fuzz replay tests (PTY-59)", tests, sizeof tests / sizeof *tests, 8, argc, argv);
     for (size_t i = 0; i < NTARGETS; i++) {
         char p[500];
         snprintf(p, sizeof p, "%s/%s", outdir, targets[i]);

@@ -18,11 +18,9 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
 
 # file|lines|reason
-ALLOW='tests/common/test_helpers.h|2|the wait helper: the poll interval of its two waits
-tests/pty/pty_fixture.c|2|the fixture child own behaviour, not a wait of a test
+ALLOW='tests/common/test_helpers.h|2|the wait helper: its poll interval, and the naming wrapper of pty_settle
 tests/pty/test_session.c|3|the tests of pty_settle itself
-tests/unit/test_inspect.c|1|pty_settle without a child is refused
-tools/check-result.sh|1|a fake hung suite, cut by the suite timeout'
+tests/unit/test_inspect.c|1|pty_settle without a child is refused'
 
 # check <dir>: prints the offending files; fails if there is one.
 check() {

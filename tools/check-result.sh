@@ -195,9 +195,11 @@ EOF
 #!/bin/sh
 kill -SEGV $$
 EOF
-    cat > "$bin/s_slow" <<'EOF'
+    # Never ends by itself: nobody writes the FIFO, only the suite timeout ends it.
+    mkfifo "$tmp/never"
+    cat > "$bin/s_slow" <<EOF
 #!/bin/sh
-sleep 30
+: < "$tmp/never"
 EOF
     cat > "$bin/s_skip" <<'EOF'
 #!/bin/sh
@@ -434,7 +436,7 @@ cleanup_tmp() {
     case "$d" in "$ROOT/build/_selftest/check-result-"*) ;; *) return 0 ;; esac
     ( cd "$d" && rm -rf build pbuild qbuild nbuild result cov )
     rm -f "$d/good.result" "$d/bad.result" "$d/missing.result" "$d/run.out" \
-          "$d/usage.err" "$d/marker" "$d/validate.err" "$d/meet"
+          "$d/usage.err" "$d/marker" "$d/validate.err" "$d/meet" "$d/never"
     rmdir "$d"
 }
 
