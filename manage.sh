@@ -80,7 +80,8 @@ Commands:
   valgrind              Every unit suite under Valgrind on a clean Release build
   consumer              Build and run the example against the built .deb packages
   test-bins             Self-test tools/check-test-bins.sh, then build and check
-                        that declared tests and build/tests/*/bin/ agree
+                        that declared tests and build/tests/*/bin/ agree (every
+                        build empties bin/ first, so a removed test leaves nothing)
   licence               Self-test tools/check-licence.sh, then check that every
                         file and declaration says GPL-3.0-only
   functional [NAME...]  Functional tests (tests/functional): the library through its
@@ -236,16 +237,36 @@ record_quality_green() {
 }
 
 # test-bins: the checker must be able to fail (its self-test), then the
-# Release tree is built and checked.
+# Release tree is built and checked.  A stray file is planted in bin/ first,
+# as a removed test leaves its executable: the build must not fail on it.
 run_test_bins() {
+    local stray="$BUILD_DIR/tests/unit/bin/removed_test"
     "$SCRIPT_DIR/tools/check-test-bins.sh" --self-test
-    build_release
+    mkdir -p "$(dirname "$stray")" &&
+    printf '#!/bin/sh\n' > "$stray" &&
+    chmod 755 "$stray" &&
+    build_release &&
+    [ ! -e "$stray" ]
 }
 
 # check_test_bins <build-dir>: the declared tests and the files in
 # <build-dir>/tests/<category>/bin/ are the same set.
 check_test_bins() {
     "$SCRIPT_DIR/tools/check-test-bins.sh" "$1"
+}
+
+# build_tree <build-dir>: builds it with its tests/<category>/bin/ emptied
+# first.  CMake keeps the executable of a removed target, and a reused tree
+# would fail check_test_bins, and run the removed test; what is declared is
+# linked again.
+build_tree() {
+    local dir="$1"
+    [ -n "$dir" ] || { echo "ERROR: build_tree: no directory" >&2; return 1; }
+    if [ -d "$dir/tests" ]; then
+        find "$dir/tests" -mindepth 3 -maxdepth 3 -path "$dir/tests/*/bin/*" \
+             ! -type d -delete || return 1
+    fi
+    cmake --build "$dir" --parallel "$JOBS"
 }
 
 # The Release build includes the tests: build/tests/<category>/bin/ is where
@@ -256,7 +277,7 @@ build_release() {
           -DCMAKE_INSTALL_PREFIX=/usr \
           -DENABLE_COVERAGE=OFF -DPTYTEST_ENABLE_ASAN=OFF \
           -DPTYTEST_BUILD_TESTS=ON -DPTYTEST_TEST_WRAPPER= &&
-    cmake --build "$BUILD_DIR" --parallel "$JOBS" &&
+    build_tree "$BUILD_DIR" &&
     check_test_bins "$BUILD_DIR" &&
     echo "Release build done: $BUILD_DIR"
 }
@@ -266,7 +287,7 @@ build_debug_into() {
     cmake -S "$SCRIPT_DIR" -B "$dir" -DCMAKE_BUILD_TYPE=Debug \
           -DENABLE_COVERAGE=OFF -DPTYTEST_ENABLE_ASAN=ON \
           -DPTYTEST_BUILD_TESTS=ON -DPTYTEST_TEST_WRAPPER= &&
-    cmake --build "$dir" --parallel "$JOBS" &&
+    build_tree "$dir" &&
     check_test_bins "$dir"
 }
 
@@ -684,7 +705,7 @@ run_valgrind() {
     cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR_VALGRIND" -DCMAKE_BUILD_TYPE=Release \
           -DENABLE_COVERAGE=OFF -DPTYTEST_ENABLE_ASAN=OFF -DPTYTEST_BUILD_TESTS=ON \
           -DPTYTEST_TEST_WRAPPER= || return 1
-    cmake --build "$BUILD_DIR_VALGRIND" --parallel "$JOBS" || return 1
+    build_tree "$BUILD_DIR_VALGRIND" || return 1
     check_test_bins "$BUILD_DIR_VALGRIND" || return 1
     SUITE_FILTER=""
     run_suites "" "$BUILD_DIR_VALGRIND" unit \
@@ -700,7 +721,7 @@ build_coverage() {
     cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR_COVBUILD" -DCMAKE_BUILD_TYPE=Debug \
           -DENABLE_COVERAGE=ON -DPTYTEST_ENABLE_ASAN=OFF -DPTYTEST_BUILD_TESTS=ON \
           -DPTYTEST_TEST_WRAPPER= || return 1
-    cmake --build "$BUILD_DIR_COVBUILD" --parallel "$JOBS" || return 1
+    build_tree "$BUILD_DIR_COVBUILD" || return 1
     check_test_bins "$BUILD_DIR_COVBUILD"
 }
 
