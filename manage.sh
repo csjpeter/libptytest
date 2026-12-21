@@ -1058,14 +1058,14 @@ run_consumer() {
        "$SCRIPT_DIR/tests/pty/test_tiny_menu.c" $libs
     cc -std=c11 -Wall -Wextra -Werror -o "$BUILD_DIR_CONSUMER/tiny-menu" \
        "$SCRIPT_DIR/examples/tiny_menu.c"
-    LD_LIBRARY_PATH="$libdir" timeout 60 \
+    LD_LIBRARY_PATH="$libdir" timeout 300 \
         "$BUILD_DIR_CONSUMER/test-pc" "$BUILD_DIR_CONSUMER/tiny-menu"
 
     echo "=== CMake find_package ==="
     cmake -S "$SCRIPT_DIR/examples/consumer" -B "$BUILD_DIR_CONSUMER/cmake" \
           -DCMAKE_PREFIX_PATH="$root/usr"
     cmake --build "$BUILD_DIR_CONSUMER/cmake" --parallel "$JOBS"
-    LD_LIBRARY_PATH="$libdir" timeout 60 \
+    LD_LIBRARY_PATH="$libdir" timeout 300 \
         "$BUILD_DIR_CONSUMER/cmake/test-tiny-menu" "$BUILD_DIR_CONSUMER/cmake/tiny-menu"
 }
 

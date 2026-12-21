@@ -15,14 +15,16 @@
  * build/tests/<category>/bin/ must.
  */
 
-/* In this project's build the start waits for a quiet machine (the test
- * kit); a consumer builds the file against the installed library alone. */
+/* In this project's build the test kit runs it under its hang limit; a
+ * consumer builds the file against the installed library alone. */
 #ifdef PTY_TINY_MENU
 #include "test_helpers.h"
 #else
 #include "ptytest.h"
 #include "pty_assert.h"
-#define test_pty_run pty_run
+/* A wait is for an event and has no limit of its own: longer than any hang
+ * limit of the runner, which alone recognises a hang. */
+#define TEST_NO_LIMIT (60 * 60 * 1000)
 #endif
 #include <stdlib.h>
 #include <string.h>
