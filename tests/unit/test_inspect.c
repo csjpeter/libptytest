@@ -443,11 +443,11 @@ static void test_wait_region_through_port(void) {
 static void test_wait_region_keeps_cause(void) {
     const char *const never[] = { "never", NULL };
     errno = 0;
-    ASSERT(pty_wait_region(NULL, NULL, never, 10, NULL, 0) == -1 && errno == EINVAL,
+    ASSERT(pty_wait_region(NULL, NULL, never, 0, NULL, 0) == -1 && errno == EINVAL,
            "a NULL session: -1 with EINVAL, no crash");
     static const PtyStyleKey plain[] = { { '.', 0, 0, 0 }, { 0, 0, 0, 0 } };
     errno = 0;
-    ASSERT(pty_wait_region_style(NULL, NULL, never, plain, 10, NULL, 0) == -1 &&
+    ASSERT(pty_wait_region_style(NULL, NULL, never, plain, 0, NULL, 0) == -1 &&
            errno == EINVAL, "a NULL session in the style wait: -1 with EINVAL");
     PtySession *s = term(10, 2);
     s->wait_until = fake_wait_until;
@@ -455,19 +455,19 @@ static void test_wait_region_keeps_cause(void) {
     g_fake_wait.err = EPIPE;
     char report[2048];
     errno = 0;
-    int r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 10, report, sizeof(report));
+    int r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 0, report, sizeof(report));
     ASSERT(r == 1 && errno == EPIPE,
            "a picture that never came because the child closed: the rows differ, errno EPIPE");
     ASSERT_HAS(report, "never", "the report of the final comparison stays");
     g_fake_wait.err = ETIMEDOUT;
     errno = 0;
-    r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 10, NULL, 0);
+    r = pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 0, NULL, 0);
     ASSERT(r == 1 && errno == ETIMEDOUT, "the time ran out: errno ETIMEDOUT");
     const char *const bold_map[] = { "B", NULL };
     static const PtyStyleKey bold_key[] = { { 'B', PTY_ATTR_BOLD, 0, 0 }, { 0, 0, 0, 0 } };
     g_fake_wait.err = EPIPE;
     errno = 0;
-    r = pty_wait_region_style(s, &PTY_REGION(0, 0, 1, 1), bold_map, bold_key, 10, NULL, 0);
+    r = pty_wait_region_style(s, &PTY_REGION(0, 0, 1, 1), bold_map, bold_key, 0, NULL, 0);
     ASSERT(r == 1 && errno == EPIPE, "the style wait keeps the cause too");
     pty_close(s);
 }
@@ -479,24 +479,24 @@ static void test_wait_region_without_child(void) {
     feed(s, "ready");
     const char *const ok[] = { "ready", NULL };
     char report[2048];
-    ASSERT(pty_wait_region(s, NULL, ok, 100, report, sizeof(report)) == 0,
+    ASSERT(pty_wait_region(s, NULL, ok, TEST_NO_LIMIT, report, sizeof(report)) == 0,
            "a matching screen satisfies the wait at once");
     ASSERT(report[0] == '\0', "no report on a match");
     const char *const never[] = { "done", NULL };
-    ASSERT(pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 50, report,
+    ASSERT(pty_wait_region(s, &PTY_REGION(0, 0, 1, 10), never, 0, report,
                            sizeof(report)) == 1, "a screen that never matches");
     ASSERT_HAS(report, "-    0 |done      |\n+    0 |ready     |",
                "the report shows the screen at the timeout");
     const char *const too_tall[] = { "a", "b", "c", NULL };
-    ASSERT(pty_wait_region(s, NULL, too_tall, 5000, NULL, 0) == -1,
+    ASSERT(pty_wait_region(s, NULL, too_tall, TEST_NO_LIMIT, NULL, 0) == -1,
            "an impossible expectation returns at once");
     static const PtyStyleKey plain[] = { { '.', 0, 0, 0 }, { 0, 0, 0, 0 } };
     const char *const st[] = { ".....", NULL };
-    ASSERT(pty_wait_region_style(s, NULL, st, plain, 100, NULL, 0) == 0, "style wait");
+    ASSERT(pty_wait_region_style(s, NULL, st, plain, TEST_NO_LIMIT, NULL, 0) == 0, "style wait");
     const char *const bad[] = { "R", NULL };
-    ASSERT(pty_wait_region_style(s, NULL, bad, plain, 100, report, sizeof(report)) == -1,
+    ASSERT(pty_wait_region_style(s, NULL, bad, plain, 0, report, sizeof(report)) == -1,
            "a key missing from the legend");
-    ASSERT(pty_wait_region_style(s, NULL, st, NULL, 100, report, sizeof(report)) == -1,
+    ASSERT(pty_wait_region_style(s, NULL, st, NULL, 0, report, sizeof(report)) == -1,
            "no legend");
     pty_close(s);
 }
@@ -637,7 +637,7 @@ static void fail_region_with_evidence(void) {
 static void fail_wait_region_with_evidence(void) {
     const char *const expected[] = { "green", NULL };
     g_wait_line = __LINE__ + 1;
-    ASSERT_WAIT_SCREEN(g_ev, expected, 20);
+    ASSERT_WAIT_SCREEN(g_ev, expected, 0);
 }
 
 static void test_assertion_saves_evidence(void) {
@@ -812,13 +812,13 @@ static void test_no_child(void) {
     PtySession *s = term(5, 2);
     ASSERT(pty_send_str(s, "x") == -1, "nothing to send to");
     ASSERT(pty_send_key(s, PTY_KEY_UP) == -1, "no key either");
-    ASSERT(pty_wait_for(s, "x", 10) == -1, "nothing to wait for");
-    ASSERT(pty_settle(s, 10) == -1, "nothing to settle");
-    ASSERT(pty_wait_exit(s, 10) == -1, "no child to wait for");
+    ASSERT(pty_wait_for(s, "x", 0) == -1, "nothing to wait for");
+    ASSERT(pty_settle(s, 0) == -1, "nothing to settle");
+    ASSERT(pty_wait_exit(s, 0) == -1, "no child to wait for");
     ASSERT(pty_drain(s) == 0, "nothing to drain");
     ASSERT(pty_signal(s, 0) == -1, "no child to signal");
     feed(s, "x");
-    ASSERT(pty_wait_for(s, "x", 10) == 0, "but text already there is found");
+    ASSERT(pty_wait_for(s, "x", 0) == 0, "but text already there is found");
     ASSERT(pty_send_str(s, NULL) == -1, "NULL string");
     ASSERT(pty_send_key(s, (PtyKey)0x1FFFF) == -1, "unknown key code");
     pty_close(s);
@@ -909,8 +909,8 @@ static void fail_cell_text(void)             { ASSERT_CELL_TEXT(g_s, 0, 0, "b");
 static void fail_cell_fg(void)               { ASSERT_CELL_FG(g_s, 0, 0, PTY_FG_RED); }
 static void fail_cell_bg(void)               { ASSERT_CELL_BG(g_s, 0, 0, PTY_BG_RED); }
 static void fail_cursor(void)                { ASSERT_CURSOR(g_s, 1, 1); }
-static void fail_wait_for(void)              { ASSERT_WAIT_FOR(g_s, "zzz", 10); }
-static void fail_exit_status(void)           { ASSERT_EXIT_STATUS(g_s, 0, 10); }
+static void fail_wait_for(void)              { ASSERT_WAIT_FOR(g_s, "zzz", 0); }
+static void fail_exit_status(void)           { ASSERT_EXIT_STATUS(g_s, 0, 0); }
 /* A cell outside the screen: the defaults it reads as must not pass. */
 static void fail_cell_attr_outside(void)     { ASSERT_CELL_ATTR(g_s, -1, 0, 0); }
 static void fail_cell_attr_eq_outside(void)  { ASSERT_CELL_ATTR_EQ(g_s, 99, 99, 0); }
@@ -919,7 +919,7 @@ static void fail_cell_fg_outside(void)       { ASSERT_CELL_FG(g_s, 0, 10, PTY_CO
 static void fail_cell_bg_outside(void)       { ASSERT_CELL_BG(g_s, 0, -1, PTY_COLOR_DEFAULT); }
 static void fail_wait_screen(void) {
     const char *const expected[] = { "abd", NULL };
-    ASSERT_WAIT_SCREEN(g_s, expected, 10);
+    ASSERT_WAIT_SCREEN(g_s, expected, 0);
 }
 static void fail_region_style(void) {
     static const PtyStyleKey bold[] = { { 'B', PTY_ATTR_BOLD, 0, 0 }, { 0, 0, 0, 0 } };
@@ -936,16 +936,16 @@ static void fail_screen_eq(void) {
 static FILE *g_capture;
 #undef PTY_ASSERT_OUT
 #define PTY_ASSERT_OUT g_capture
-static void fail_wait_for_captured(void) { ASSERT_WAIT_FOR(g_s, "zzz", 10); }
-static void fail_exit_status_captured(void) { ASSERT_EXIT_STATUS(g_s, 0, 10); }
+static void fail_wait_for_captured(void) { ASSERT_WAIT_FOR(g_s, "zzz", 0); }
+static void fail_exit_status_captured(void) { ASSERT_EXIT_STATUS(g_s, 0, 0); }
 static void fail_wait_region_captured(void) {
     const char *const expected[] = { "zzz", NULL };
-    ASSERT_WAIT_REGION(g_s, PTY_REGION(0, 0, 1, 10), expected, 10);
+    ASSERT_WAIT_REGION(g_s, PTY_REGION(0, 0, 1, 10), expected, 0);
 }
 static void fail_wait_style_captured(void) {
     const char *const map[] = { "B", NULL };
     static const PtyStyleKey key[] = { { 'B', PTY_ATTR_BOLD, 0, 0 }, { 0, 0, 0, 0 } };
-    ASSERT_WAIT_REGION_STYLE(g_s, PTY_REGION(0, 0, 1, 1), map, key, 10);
+    ASSERT_WAIT_REGION_STYLE(g_s, PTY_REGION(0, 0, 1, 1), map, key, 0);
 }
 static void fail_cell_attr_eq_outside_captured(void) { ASSERT_CELL_ATTR_EQ(g_s, 99, 99, 0); }
 #undef PTY_ASSERT_OUT
@@ -1094,5 +1094,5 @@ int main(int argc, char **argv) {
     };
     return test_run_suite("inspection unit tests", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          180, 60, argc, argv);
+                          180, argc, argv);
 }

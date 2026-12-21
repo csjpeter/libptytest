@@ -16,12 +16,15 @@
  *   dsr               ask the terminal for the cursor position, print reply
  *   winch             print the window size, again on every SIGWINCH
  *   frame             draw a coloured box on the alternate screen
- *   linger PATH MS    sleep MS, then write PATH, then exit 0
+ *   linger PATH       print LINGER-READY, then more output than a terminal
+ *                     buffers (it ends only if the terminal is read), then write
+ *                     PATH, then exit 0
  *   await PATH FIFO   print AWAIT-READY, wait for a release byte on FIFO, then
  *                     write PATH, then exit 0; with no release it never writes
  *   flood N           print N numbered lines, exit 0
- *   queries N         raw mode; print N device-attribute queries, then sleep without
- *                     reading its input
+ *   queries N         raw mode; print N device-attribute queries and QUERIES-END,
+ *                     then wait until killed, without reading its input
+ *   idle              wait until killed
  *   spew              write lines without pause until killed
  *   spew-orphan       leave a grandchild that spews while it holds the terminal,
  *                     then exit 0
@@ -41,7 +44,6 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
-#include <time.h>
 #include <unistd.h>
 
 static struct termios g_saved;
@@ -93,16 +95,9 @@ static int mode_keys(int app) {
     return 0;
 }
 
-static void on_alarm(int sig) { (void)sig; }
-
 static int mode_dsr(void) {
     raw_mode();
     out("\033[5;10H\033[6n");
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_alarm;
-    sigaction(SIGALRM, &sa, NULL);   /* no SA_RESTART: read is interrupted */
-    alarm(5);
     char reply[32];
     size_t len = 0;
     while (len < sizeof(reply) - 1) {
@@ -111,7 +106,6 @@ static int mode_dsr(void) {
         len++;
         if (reply[len - 1] == 'R') break;
     }
-    alarm(0);
     reply[len] = '\0';
     char line[96] = "\r\nREPLY:";
     for (size_t i = 0; i < len; i++) {
@@ -175,9 +169,14 @@ static int mode_frame(void) {
     return 0;
 }
 
-static int mode_linger(const char *path, int ms) {
-    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
+/* Output that leaves the screen as it is (carriage returns), more of it than
+ * a PTY buffers: the child gets past it only while the terminal is read. */
+static int mode_linger(const char *path) {
+    out("LINGER-READY\r\n");
+    char block[4096];
+    memset(block, '\r', sizeof(block) - 1);
+    block[sizeof(block) - 1] = '\0';
+    for (int i = 0; i < 256; i++) out(block);
     FILE *fp = fopen(path, "w");
     if (!fp) { perror(path); return 1; }
     fputs("complete\n", fp);
@@ -206,10 +205,9 @@ static int mode_await(const char *path, const char *fifo) {
     return fclose(fp) == 0 ? 0 : 1;
 }
 
-/* Writes without pause until the terminal goes away.  SIGHUP and SIGTERM keep
- * their default action; the alarm only bounds a leaked process. */
+/* Writes without pause until the terminal goes away (out() then exits).
+ * SIGHUP and SIGTERM keep their default action. */
 static int mode_spew(void) {
-    alarm(60);
     static const char line[] = "spew-spew-spew-spew-spew-spew-spew\r\n";
     for (;;) out(line);
     return 0;   /* not reached */
@@ -252,6 +250,11 @@ static int mode_deaf(void) {
 static int mode_keys_normal(void) { return mode_keys(0); }
 static int mode_keys_app(void) { return mode_keys(1); }
 
+/* Never ends by itself. */
+static int mode_idle(void) {
+    for (;;) pause();
+}
+
 /* The modes that take no argument. */
 static const struct {
     const char *name;
@@ -266,6 +269,7 @@ static const struct {
     { "spew-orphan", mode_spew_orphan },
     { "masters", mode_masters },
     { "deaf", mode_deaf },
+    { "idle", mode_idle },
 };
 
 int main(int argc, char **argv) {
@@ -282,7 +286,7 @@ int main(int argc, char **argv) {
     }
     for (size_t i = 0; i < sizeof(g_plain_modes) / sizeof(g_plain_modes[0]); i++)
         if (strcmp(mode, g_plain_modes[i].name) == 0) return g_plain_modes[i].run();
-    if (strcmp(mode, "linger") == 0 && argc > 3) return mode_linger(argv[2], atoi(argv[3]));
+    if (strcmp(mode, "linger") == 0 && argc > 2) return mode_linger(argv[2]);
     if (strcmp(mode, "await") == 0 && argc > 3) return mode_await(argv[2], argv[3]);
     if (strcmp(mode, "flood") == 0 && argc > 2) {
         int n = atoi(argv[2]);
@@ -294,8 +298,8 @@ int main(int argc, char **argv) {
         int n = atoi(argv[2]);
         raw_mode();
         for (int i = 0; i < n; i++) out("\033[c");
-        sleep(30);
-        return 0;
+        out("QUERIES-END\r\n");
+        return mode_idle();
     }
     if (strcmp(mode, "exit") == 0 && argc > 2) return atoi(argv[2]);
     fprintf(stderr, "%s: unknown mode '%s'\n", argv[0], mode);

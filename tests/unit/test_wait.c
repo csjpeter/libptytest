@@ -66,7 +66,7 @@ static void test_wait_without_child_is_closed(void) {
     PtySession *s = pty_open(10, 2);
     ASSERT(s != NULL, "pty_open");
     errno = 0;
-    int rc = pty_wait_for(s, "never", 60000);
+    int rc = pty_wait_for(s, "never", TEST_NO_LIMIT);
     int e = errno;
     pty_close(s);
     ASSERT(rc == -1, "nothing to wait for");
@@ -81,5 +81,5 @@ int main(int argc, char **argv) {
     };
     return test_run_suite("wait decision unit tests", tests,
                           sizeof(tests) / sizeof(tests[0]),
-                          16, 60, argc, argv);
+                          16, argc, argv);
 }

@@ -19,10 +19,9 @@
 # that follow a declaration.  The CTest name is <category>.<name> and the
 # category is its label, so "ctest -L unit" runs one category.
 
-# Above the 300 s all quiet-machine waits of a suite may take together
-# (TEST_QUIET_BOUND_MS) plus the largest suite alarm (100 s), so overload
-# ends as "machine overloaded" and not as a timeout.
-set(PTYTEST_TEST_TIMEOUT 480)
+# Recognises a hang only, above the hang limit of one test (TEST_HANG_S), which
+# names what it waited for.
+set(PTYTEST_TEST_TIMEOUT 600)
 
 # A command every test is run under, e.g. Valgrind (see manage.sh valgrind).
 set(PTYTEST_TEST_WRAPPER "" CACHE STRING "Command prefix for every test")
@@ -74,9 +73,6 @@ endfunction()
 
 # --- unit: the emulator and the inspection API, in-process, no child ------
 # Linked statically: the emulator tests reach the internal interface.
-# test_quiet: the test kit's own wait for a quiet machine.
-project_test(unit test_quiet   SOURCES unit/test_quiet.c)
-target_include_directories(unit_test_quiet PRIVATE "${CMAKE_SOURCE_DIR}/include")
 project_test(unit test_screen  SOURCES unit/test_screen.c  LIBS ptytest_static)
 project_test(unit test_inspect SOURCES unit/test_inspect.c LIBS ptytest_static)
 project_test(unit test_wait    SOURCES unit/test_wait.c    LIBS ptytest_static)
@@ -95,6 +91,8 @@ project_test_helper(pty tiny-menu "${CMAKE_SOURCE_DIR}/examples/tiny_menu.c")
 project_test(pty test_session   SOURCES pty/test_session.c   LIBS ptytest)
 project_test(pty test_tiny_menu SOURCES pty/test_tiny_menu.c LIBS ptytest)
 project_test(pty test_render    SOURCES pty/test_render.c    LIBS ptytest)
+# The test kit's own hang limit: it names the wait it ends.
+project_test(pty test_hang      SOURCES pty/test_hang.c      LIBS ptytest)
 foreach(_t pty_test_session pty_test_render)
     target_compile_definitions(${_t} PRIVATE
         PTY_FIXTURE="$<TARGET_FILE:pty_helper_pty-fixture>")
@@ -116,7 +114,7 @@ add_dependencies(functional_test_api pty_helper_pty-fixture)
 project_test(functional test_reused_pid SOURCES functional/test_reused_pid.c LIBS ptytest)
 
 # PTY-59: the fuzz targets of tests/fuzz/ build with tests/fuzz/build, and every seed and stored crash input ends normally.
-project_test(functional test_fuzz_replay SOURCES security/test_fuzz_replay.c LIBS ptytest TIMEOUT 240)
+project_test(functional test_fuzz_replay SOURCES security/test_fuzz_replay.c LIBS ptytest)
 target_compile_definitions(functional_test_fuzz_replay PRIVATE
     PTY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     PTY_TEST_CC="${CMAKE_C_COMPILER}")
