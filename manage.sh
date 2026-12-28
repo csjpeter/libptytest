@@ -71,7 +71,8 @@ Commands:
   debug                 Debug build with ASAN + UBSan (build/_debug)
   test [NAME...]        Unit tests, ASAN + UBSan -- the command run most often.
                         NAME: a suite, SUITE:TEST or a test, globs allowed;
-                        -R REGEX selects suites; --list prints every name.  A
+                        -R REGEX selects suites; --list prints every name, read
+                        from the test sources, builds nothing.  A
                         named run writes no result file
   pty [NAME...]         PTY tests: real programs through a real PTY, ASAN + UBSan
   coverage              Every suite once on one instrumented build; the raw
@@ -545,17 +546,49 @@ run_suites() {
 # Tests
 # ---------------------------------------------------------------------------
 
-# list_names <bin dir>: every name a test verb takes, one per line: each
-# suite and each SUITE:TEST, asked of the built suites themselves.
+# list_names <category> [<source root>]: every name a test verb takes, one per
+# line: each suite and each SUITE:TEST.  Read from the sources, so it builds
+# and runs nothing (policies/manage-sh-model.md, "--list builds nothing"):
+# the suites are the project_test(<category> <name> SOURCES ...) lines of
+# tests/CMakeLists.txt, the tests the TEST_CASE() entries of the suite's
+# own table (static const TestCase tests[]) or its own "-l" answer, in the order the suite lists them.
 list_names() {
-    local bin suite tests t
-    for bin in "$1/"*; do
-        [ -f "$bin" ] && [ -x "$bin" ] || continue
-        suite="$(basename "$bin")"
-        tests="$("$bin" -l)" || return 1
+    local cat="$1" root="${2:-$SCRIPT_DIR}" decl suite srcs src
+    decl="$root/tests/CMakeLists.txt"
+    [ -f "$decl" ] || { echo "list: $decl not found" >&2; return 1; }
+    while read -r suite srcs; do
         echo "$suite"
-        for t in $tests; do echo "$suite:$t"; done
-    done
+        for src in $srcs; do
+            [ -f "$root/tests/$src" ] || { echo "list: $root/tests/$src not found" >&2; return 1; }
+            awk -v suite="$suite" '
+                /static const TestCase tests\[\][[:space:]]*=/ { in_t = 1; next }
+                in_t && /^[[:space:]]*};/ { in_t = 0 }
+                # A suite that answers -l itself (tests/pty/test_tiny_menu.c).
+                /strcmp\(argv\[1\], "-l"\)/ { in_l = 1; next }
+                in_l && /return/ { in_l = 0 }
+                in_l && match($0, /puts\("[A-Za-z0-9_]+"\)/) {
+                    print suite ":" substr($0, RSTART + 6, RLENGTH - 8)
+                }
+                in_t && match($0, /TEST_CASE\([A-Za-z0-9_]+\)/) {
+                    print suite ":" substr($0, RSTART + 10, RLENGTH - 11)
+                }' "$root/tests/$src"
+        done
+    done < <(awk -v cat="$cat" '
+        /^project_test\(/ {
+            line = $0
+            sub(/^project_test\([[:space:]]*/, "", line)
+            sub(/\).*$/, "", line)
+            n = split(line, w, /[[:space:]]+/)
+            if (w[1] != cat) next
+            out = w[2] " "
+            on = 0
+            for (i = 3; i <= n; i++) {
+                if (w[i] == "SOURCES") { on = 1; continue }
+                if (w[i] == "LIBS" || w[i] == "TIMEOUT") on = 0
+                if (on) out = out w[i] " "
+            }
+            print out
+        }' "$decl")
 }
 
 # select_names <names, one per line> <NAME...>: fills SELECT.  A NAME is a
@@ -613,9 +646,8 @@ run_label() {
         esac
     fi
     if [ "$mode" = list ]; then
-        # The list alone on stdout.
-        build_debug_into "$BUILD_DIR_TEST" >&2 || return 1
-        list_names "$BUILD_DIR_TEST/tests/$label/bin"
+        # The list alone on stdout; nothing is configured, built or run.
+        list_names "$label"
         return
     fi
     if [ "$mode" = whole ]; then
@@ -630,7 +662,7 @@ run_label() {
         R_BAD=0
         if [ -z "$SUITE_FILTER" ]; then
             local all
-            all="$(list_names "$BUILD_DIR_TEST/tests/$label/bin")" || return 1
+            all="$(list_names "$label")" || return 1
             select_names "$all" "$@" || return
         fi
     fi

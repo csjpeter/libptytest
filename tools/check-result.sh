@@ -300,11 +300,47 @@ printf 'Assertions run:   %d\nAssertions failed:0\n' $#
 EOS
     done
     chmod +x "$nbin"/n_*
+    # The names are read from sources: a fake tree that declares the same two
+    # suites, in the shapes the real ones use (a nested table is not a suite's).
+    local nsrc="$tmp/nsrc"
+    mkdir -p "$nsrc/tests/unit" "$nsrc/tests/other"
+    cat > "$nsrc/tests/CMakeLists.txt" <<'EOS'
+# project_test(unit commented SOURCES unit/none.c)
+project_test(unit n_one SOURCES unit/n_one.c LIBS x)
+project_test(unit n_two SOURCES unit/n_two.c other/n_two_more.c TIMEOUT 5)
+project_test(pty  p_one SOURCES unit/n_one.c)
+EOS
+    cat > "$nsrc/tests/unit/n_one.c" <<'EOS'
+int main(void) {
+    static const TestCase tests[] = {
+        TEST_CASE(test_a),
+        TEST_CASE(test_b),
+    };
+}
+EOS
+    cat > "$nsrc/tests/unit/n_two.c" <<'EOS'
+void f(void) {
+    static const TestCase inner[] = { TEST_CASE(not_a_suite_test) };
+}
+int main(void) {
+    static const TestCase tests[] = {
+        TEST_CASE(test_a),
+    };
+}
+EOS
+    cat > "$nsrc/tests/other/n_two_more.c" <<'EOS'
+static const TestCase tests[] = {
+    TEST_CASE(test_b)
+};
+EOS
     cp "$tmp/good.result" "$res"
     # named <NAME...>: run_label on the fake tree, without a build.
     named() {
         ( source "$ROOT/manage.sh"
-          build_debug_into() { :; }
+          # --list must reach neither a build nor a test program.
+          build_debug_into() { echo "build_debug_into called" >&2; return 1; }
+          [ "${1:-}" = --list ] || build_debug_into() { :; }
+          SCRIPT_DIR="$tmp/nsrc"
           BUILD_DIR_TEST="$tmp/nbuild"
           run_label test unit "$@" ) > "$tmp/run.out" 2> "$tmp/usage.err"
     }
@@ -321,7 +357,11 @@ EOS
     expect_named 4 'n_*'
     expect_named 2 '*:test_b'
     expect_named 3 n_one n_two:test_a
-    named --list || fail "--list failed"
+    # Even with the built programs gone, --list answers, and leaves no build*/.
+    mv "$nbin" "$tmp/nbin-away"
+    named --list || fail "--list failed: $(cat "$tmp/usage.err")"
+    mv "$tmp/nbin-away" "$nbin"
+    [ ! -e "$tmp/nsrc/build" ] || fail "--list left a build directory"
     [ "$(tr '\n' ' ' < "$tmp/run.out")" = "n_one n_one:test_a n_one:test_b n_two n_two:test_a n_two:test_b " ] \
         || fail "--list printed: $(tr '\n' ' ' < "$tmp/run.out")"
     rc=0
@@ -434,7 +474,7 @@ EOS
 cleanup_tmp() {
     local d="$1"
     case "$d" in "$ROOT/build/_selftest/check-result-"*) ;; *) return 0 ;; esac
-    ( cd "$d" && rm -rf build pbuild qbuild nbuild result cov )
+    ( cd "$d" && rm -rf build pbuild qbuild nbuild nsrc result cov )
     rm -f "$d/good.result" "$d/bad.result" "$d/missing.result" "$d/run.out" \
           "$d/usage.err" "$d/marker" "$d/validate.err" "$d/meet" "$d/never"
     rmdir "$d"
