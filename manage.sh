@@ -56,7 +56,7 @@ QA_BASE="${MANAGE_QA_BASE:-origin/main}"
 # the number of listed sites with it.  CODE_QUALITY_SINCE overrides it.
 QUALITY_GREEN="$BUILD_DIR/code-quality.green"
 
-JOBS="$(nproc)"
+JOBS="${JOBS:-$(nproc)}"
 
 usage() {
     cat <<'USAGE'
