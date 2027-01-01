@@ -145,7 +145,7 @@ cmake/          package config, pkg-config template, .deb build metadata
 ## Development
 
 ```sh
-./manage.sh deps        # build and test dependencies (root); includes test-base
+./manage.sh deps        # build and test dependencies (root)
 ./manage.sh test        # unit tests, ASAN + UBSan; test/pty/functional take NAMEs (SUITE, SUITE:TEST, glob), --list
 ./manage.sh pty         # PTY tests, ASAN + UBSan
 ./manage.sh valgrind    # every unit suite under Valgrind, Release build
