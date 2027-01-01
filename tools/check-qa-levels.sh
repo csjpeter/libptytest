@@ -50,9 +50,16 @@ for s in valgrind coverage result-format; do
 done
 [ ! -s "$tmp/notice" ] || fail "code diff: a skip notice was printed"
 
-for s in licence private-names functional-coverage test-bins test-sleeps version \
-         tag-build-test timing-log test-base-check qa-levels-test static; do
+for s in version tag-build-test timing-log test-base-check qa-levels-test; do
     has "$SCRIPT_ITEMS" "$s" || fail "the scripts step lacks $s"
+done
+# check runs no static check; static runs every one of them.
+for s in licence private-names functional-coverage test-bins test-sleeps code-quality static; do
+    ! has "$SCRIPT_ITEMS" "$s" || fail "the scripts step of check runs the static check $s"
+    ! has "$g" "$s" || fail "check runs the static check $s"
+done
+for s in licence private-names functional-coverage test-bins test-sleeps code-quality; do
+    has "$STATIC_ITEMS" "$s" || fail "static lacks $s"
 done
 
 # 2. A test file is code.

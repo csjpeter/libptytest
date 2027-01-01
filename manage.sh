@@ -90,23 +90,25 @@ Commands:
   functional-coverage   Self-test tools/check-functional-coverage.sh, then fail if an
                         exported function or macro has no row in the map
                         docs/functional-coverage.md
-  static                Self-test tools/check-static.sh, then devboard-cli
+  static                Every static check, each to its end, every failure listed
+                        (licence, private-names, functional-coverage, test-bins,
+                        test-sleeps, code-quality); non-zero on any.  The
+                        devboard's merge gate runs it first; check runs none
+  code-quality          Self-test tools/check-static.sh, then devboard-cli
                         code-quality: a new, grown or stale site against
                         code-quality.allow fails, and so does a line the
                         mainline's allow file does not have
-  static-full           devboard-cli code-quality --gate2: every site listed;
+  static-full           devboard-cli code-quality --deep: every site listed;
                         fails when code-quality.allow has more sites than at
                         the last green check-deep (CODE_QUALITY_SINCE overrides)
   private-names         Self-test tools/check-private-names.sh, then fail if a
                         tracked file names the owner's private domain
-  scripts               The independent checks of check, in a queue: licence,
-                        private-names, functional-coverage, test-bins,
-                        test-sleeps, version, tag-build-test, timing-log,
-                        test-base-check, qa-levels-test,
-                        static
+  scripts               The independent tooling self-tests of check, in a queue:
+                        version, tag-build-test, timing-log, test-base-check,
+                        qa-levels-test
   test-sleeps           Self-test tools/check-test-sleeps.sh, then fail on a sleep
                         in test code outside the wait helper
-  check                 QA 1: scripts, unit, pty, functional, package, consumer,
+  check                 QA 1 (no static check): scripts, unit, pty, functional, package, consumer,
                         package-output; no valgrind and
                         no coverage.  When every path changed against the mainline
                         is non-code (NON_CODE_PATHS) the suites are skipped and
@@ -217,7 +219,7 @@ static_tree() {
 }
 
 # The self-test: this wiring must be able to fail; then the tree.
-run_static() {
+run_code_quality() {
     "$SCRIPT_DIR/tools/check-static.sh"
     static_tree
 }
@@ -228,7 +230,7 @@ run_static_full() {
     if [ -z "$since" ] && [ -s "$QUALITY_GREEN" ]; then
         since="$(cat "$QUALITY_GREEN")"
     fi
-    devboard-cli code-quality --gate2 ${since:+--since "$since"} "$SCRIPT_DIR"
+    devboard-cli code-quality --deep ${since:+--since "$since"} "$SCRIPT_DIR"
 }
 
 # record_quality_green: HEAD is what the next gate 2 compares with.
@@ -1159,7 +1161,11 @@ all_non_code() {
 # The gates, in order.  "scripts" is one queued step of independent checks
 # (SCRIPT_ITEMS); it always runs.
 CHEAP_GATES="scripts"
-SCRIPT_ITEMS="licence private-names functional-coverage test-bins test-sleeps version tag-build-test timing-log test-base-check qa-levels-test static"
+SCRIPT_ITEMS="version tag-build-test timing-log test-base-check qa-levels-test"
+# The static checks (policies/manage-sh-model.md): they read the sources and
+# start no program under test.  check runs none of them; the devboard's merge
+# gate runs "static" first, by itself.
+STATIC_ITEMS="licence private-names functional-coverage test-bins test-sleeps code-quality"
 PACKAGE_GATES="package consumer package-output"
 
 # qa1_gates: reads the changed paths on stdin and prints the gates of QA 1,
@@ -1179,17 +1185,17 @@ qa2_gates() {
     echo "unit pty functional valgrind coverage result-format static-full"
 }
 
-# run_scripts: the items of SCRIPT_ITEMS through a queue of MANAGE_JOBS
+# run_queue <label> <dir-name> <items...>: the items through a queue of MANAGE_JOBS
 # workers, each a manage.sh of its own with its output in its own file,
 # appended whole under one lock when it ends.  Every item runs; each gets a
 # "NAME PASS" or "NAME FAIL" line.
-run_scripts() {
-    local dir="$BUILD_DIR/_scripts" item rc=0 passed=0 failed=0
+run_queue() {
+    local label="$1" dir="$BUILD_DIR/$2" item rc=0 passed=0 failed=0 items="${*:3}"
     mkdir -p "$dir"
     : > "$dir/console.lock"
-    for item in $SCRIPT_ITEMS; do rm -f "$dir/$item.out" "$dir/$item.rc"; done
+    for item in $items; do rm -f "$dir/$item.out" "$dir/$item.rc"; done
     # shellcheck disable=SC2086,SC2016
-    printf '%s\n' $SCRIPT_ITEMS | xargs -P "${MANAGE_JOBS:-$(nproc)}" -I{} bash -c '
+    printf '%s\n' $items | xargs -P "${MANAGE_JOBS:-$(nproc)}" -I{} bash -c '
         dir="$1" manage="$2" item="$3" code=0
         "$manage" "$item" > "$dir/$item.out" 2>&1 || code=$?
         echo "$code" > "$dir/$item.rc"
@@ -1200,7 +1206,7 @@ run_scripts() {
             if [ "$code" -eq 0 ]; then echo "  $item PASS"; else echo "  $item FAIL"; fi
         } 9>> "$dir/console.lock"
     ' _ "$dir" "$SCRIPT_DIR/manage.sh" {} || rc=1
-    for item in $SCRIPT_ITEMS; do
+    for item in $items; do
         if [ -s "$dir/$item.rc" ] && [ "$(cat "$dir/$item.rc")" = 0 ]; then
             passed=$((passed + 1))
         else
@@ -1208,9 +1214,14 @@ run_scripts() {
             rc=1
         fi
     done
-    echo "scripts: $passed passed, $failed failed"
+    echo "$label: $passed passed, $failed failed"
     return "$rc"
 }
+
+run_scripts() { run_queue scripts _scripts $SCRIPT_ITEMS; }
+
+# static: every static check, each to its end, every failure listed; non-zero on any.
+run_static() { run_queue static _static $STATIC_ITEMS; }
 
 # failed_tests <step> <log>: one line per failed test of a failed step:
 # step, suite, test, cause, log:line.
@@ -1429,7 +1440,7 @@ cmd="${1:-help}"
 # starts (check runs its gates this way) are timed in turn.
 case "$cmd" in
     deps|test-base|build|debug|test|pty|functional|functional-coverage|coverage|valgrind|consumer|\
-    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|static|static-full|result-format|check|check-deep|package)
+    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|code-quality|static|static-full|result-format|check|check-deep|package)
         if [ -z "${MANAGE_INNER:-}" ]; then
             t_start="$(date +%s)"
             t_rc=0
@@ -1468,6 +1479,7 @@ case "$cmd" in
     licence) run_licence ;;
     private-names) run_private_names ;;
     test-bins) run_test_bins ;;
+    code-quality) run_code_quality ;;
     static)    run_static ;;
     static-full) run_static_full ;;
     check)     run_check ;;

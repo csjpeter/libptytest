@@ -156,7 +156,7 @@ cmake/          package config, pkg-config template, .deb build metadata
 ./manage.sh check       # QA 1: everything except valgrind and coverage, with a summary;
                         # skips the suites when only docs/man/*.md/LICENSE changed
 ./manage.sh check-deep  # QA 2: unit, pty, functional, valgrind, coverage, result-format, static-full
-./manage.sh static      # devboard-cli code-quality against code-quality.allow (part of check)
+./manage.sh static      # every static check (licence, private-names, code-quality, ...); check runs none
 ./manage.sh static-full # its full analysis; fails when the list grew (part of check-deep)
 ./manage.sh result-format  # the runner and build/result/<verb>.result (test, functional, pty, valgrind, coverage), the coverage counters per kind
 ./manage.sh timing [KEY-N]  # "Gate 1 (PROJECT, KEY-N): ..." line from build/timing.log (every verb appends its seconds); with a key, names and comments it on the ticket
