@@ -63,10 +63,7 @@ usage() {
 Usage: ./manage.sh <command> [args]
 
 Commands:
-  deps                  Install build and test dependencies (apt or dnf; needs root);
-                        includes test-base
-  test-base             Create or refresh the test base containers in
-                        /var/lib/lxc-bases (this project has none: says so, exit 0)
+  deps                  Install build and test dependencies (apt or dnf; needs root)
   build                 Release build (build/)
   debug                 Debug build with ASAN + UBSan (build/_debug)
   test [NAME...]        Unit tests, ASAN + UBSan -- the command run most often.
@@ -104,8 +101,7 @@ Commands:
   private-names         Self-test tools/check-private-names.sh, then fail if a
                         tracked file names the owner's private domain
   scripts               The independent tooling self-tests of check, in a queue:
-                        version, tag-build-test, timing-log, test-base-check,
-                        qa-levels-test
+                        version, tag-build-test, timing-log, qa-levels-test
   test-sleeps           Self-test tools/check-test-sleeps.sh, then fail on a sleep
                         in test code outside the wait helper
   check                 QA 1 (no static check): scripts, unit, pty, functional, package, consumer,
@@ -121,8 +117,6 @@ Commands:
   package [deb|rpm|all] Build the packages into build/packages/ (emptied first;
                         left empty, exit non-zero, if the build, lintian or the
                         upward-only dependency check fails)
-  test-base-check       Self-test tools/check-test-base.sh: test-base works alone,
-                        is idempotent, is listed in help and run by deps
   version               Self-test tools/check-version.sh: the package version is
                         project_version.<commit count>, a tag takes no part
   tag-build VERSION     The annotated tag vVERSION on HEAD (message: the ticket
@@ -160,21 +154,13 @@ APT_DEPS="build-essential cmake pkg-config git valgrind lcov lintian dpkg-dev
 DNF_DEPS="gcc make cmake pkgconf-pkg-config git valgrind lcov rpm-build
           dpkg glibc-langpack-en"
 
-# test-base: the project's test base containers in /var/lib/lxc-bases
-# (policies/agent-container-model.md, section 4a).  libptytest tests run a
-# real child on a real PTY on the host and need no container, so it has no
-# base; the verb says so and succeeds.  deps includes it.
-run_test_base() {
-    echo "test-base: libptytest has no test base containers (nothing in /var/lib/lxc-bases to create or refresh)"
-}
-
 install_deps() {
     if command -v apt-get >/dev/null; then
         # shellcheck disable=SC2086
-        apt-get update && apt-get install -y $APT_DEPS && run_test_base
+        apt-get update && apt-get install -y $APT_DEPS
     elif command -v dnf >/dev/null; then
         # shellcheck disable=SC2086
-        dnf install -y $DNF_DEPS && run_test_base
+        dnf install -y $DNF_DEPS
     else
         echo "deps: no apt-get or dnf; install by hand:" >&2
         echo "  a C11 compiler, cmake >= 3.20, pkg-config, valgrind, lcov," >&2
@@ -1161,7 +1147,7 @@ all_non_code() {
 # The gates, in order.  "scripts" is one queued step of independent checks
 # (SCRIPT_ITEMS); it always runs.
 CHEAP_GATES="scripts"
-SCRIPT_ITEMS="version tag-build-test timing-log test-base-check qa-levels-test"
+SCRIPT_ITEMS="version tag-build-test timing-log qa-levels-test"
 # The static checks (policies/manage-sh-model.md): they read the sources and
 # start no program under test.  check runs none of them; the devboard's merge
 # gate runs "static" first, by itself.
@@ -1439,8 +1425,8 @@ cmd="${1:-help}"
 # read here.  MANAGE_INNER marks that child for one level only; the verbs it
 # starts (check runs its gates this way) are timed in turn.
 case "$cmd" in
-    deps|test-base|build|debug|test|pty|functional|functional-coverage|coverage|valgrind|consumer|\
-    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|test-base-check|qa-levels-test|code-quality|static|static-full|result-format|check|check-deep|package)
+    deps|build|debug|test|pty|functional|functional-coverage|coverage|valgrind|consumer|\
+    scripts|test-sleeps|licence|private-names|test-bins|version|tag-build-test|timing-log|qa-levels-test|code-quality|static|static-full|result-format|check|check-deep|package)
         if [ -z "${MANAGE_INNER:-}" ]; then
             t_start="$(date +%s)"
             t_rc=0
@@ -1463,8 +1449,6 @@ esac
 
 case "$cmd" in
     deps)      install_deps ;;
-    test-base) run_test_base ;;
-    test-base-check) "$SCRIPT_DIR/tools/check-test-base.sh" ;;
     build)     build_release ;;
     debug)     build_debug ;;
     test)      run_unit "$@" ;;

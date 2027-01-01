@@ -50,7 +50,7 @@ for s in valgrind coverage result-format; do
 done
 [ ! -s "$tmp/notice" ] || fail "code diff: a skip notice was printed"
 
-for s in version tag-build-test timing-log test-base-check qa-levels-test; do
+for s in version tag-build-test timing-log qa-levels-test; do
     has "$SCRIPT_ITEMS" "$s" || fail "the scripts step lacks $s"
 done
 # check runs no static check; static runs every one of them.

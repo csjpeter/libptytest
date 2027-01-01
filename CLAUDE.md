@@ -28,7 +28,7 @@ human.
 ./manage.sh functional # functional tests: public API, real child, real PTY
 ./manage.sh functional-coverage # every exported function/macro has a row in docs/functional-coverage.md
 ./manage.sh result-format # (part of check-deep) self-test of the suite runner and the result file, then build/result/*.result and build/coverage/<kind>
-./manage.sh check      # QA 1: scripts (version, tag-build-test, timing-log, test-base-check, qa-levels-test, in a queue; no static check), unit, pty, functional, package (+lintian), consumer, package-output; no valgrind/coverage; a docs-only diff skips the suites
+./manage.sh check      # QA 1: scripts (version, tag-build-test, timing-log, qa-levels-test, in a queue; no static check), unit, pty, functional, package (+lintian), consumer, package-output; no valgrind/coverage; a docs-only diff skips the suites
 ./manage.sh check-deep # QA 2: unit, pty, functional, valgrind, coverage, result-format, static-full (run by the checker agent, not per ticket)
 ./manage.sh static     # every static check, each to its end (licence, private-names, functional-coverage, test-bins, test-sleeps, code-quality; the merge gate runs it first); check runs none
 ./manage.sh code-quality # (part of static) devboard-cli code-quality; code-quality.allow only shrinks, a finding leaves only by fixing the code
