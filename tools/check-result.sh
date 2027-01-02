@@ -256,7 +256,7 @@ EOF
 
     # The queue runs suites at the same time: two suites meet on a FIFO (each
     # open blocks until the other side opens), which a serial run can never
-    # give (a timeout).  MANAGE_JOBS=1 is the proof the check can fail.
+    # give (a timeout).  JOBS=1 is the proof the check can fail.
     local par="$tmp/qbuild/tests/unit/bin"
     mkdir -p "$par"
     mkfifo "$tmp/meet"
@@ -276,15 +276,19 @@ EOS
       result_begin test
       SUITE_FILTER=""
       SUITE_TIMEOUT=60
-      MANAGE_JOBS=2 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
+      JOBS=2 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
     [ "$rc" -eq 0 ] || fail "queue: two suites that need each other did not run at once ($(tail -n 3 "$tmp/run.out"))"
     grep -q '^suites: 2$' "$res" && grep -q '^suite: q_a pass 1 0 ' "$res" && grep -q '^suite: q_b pass 1 0 ' "$res" \
         || fail "queue: the result file does not list both suites in order"
+    grep -q -- ', 2 workers ---$' "$tmp/run.out" || fail "queue: JOBS=2 did not give 2 workers ($(grep -- '^---' "$tmp/run.out"))"
+    # A value out of the range takes the allowed end value (1); MANAGE_JOBS is not read.
+    [ "$( JOBS=0 bash -c 'source "$1/manage.sh"; echo "$JOBS"' _ "$ROOT" )" = 1 ] \
+        || fail "queue: JOBS=0 did not become 1 worker"
     rc=0
     ( source "$ROOT/manage.sh"
       result_begin test
       SUITE_FILTER=""
-      MANAGE_JOBS=1 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
+      JOBS=1 run_suites "" "$tmp/qbuild" unit ) > "$tmp/run.out" 2>&1 || rc=$?
     [ "$rc" -ne 0 ] || fail "queue: one worker ran two suites that need each other (the check cannot fail)"
 
     # NAME arguments: a fake kind with two suites of two tests each.

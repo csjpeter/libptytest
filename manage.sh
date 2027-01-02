@@ -57,6 +57,8 @@ QA_BASE="${MANAGE_QA_BASE:-origin/main}"
 QUALITY_GREEN="$BUILD_DIR/code-quality.green"
 
 JOBS="${JOBS:-$(nproc)}"
+# A value out of the range (not a number, below 1) is the allowed end value, 1.
+case "$JOBS" in ""|*[!0-9]*|0) JOBS=1 ;; esac
 
 usage() {
     cat <<'USAGE'
@@ -377,7 +379,7 @@ result_begin() {
 # count and a missing suite directory are failures.
 #
 # The suites go through a work queue (PTY-44, policies/testing-model.md):
-# one item is one suite, MANAGE_JOBS workers (default nproc) each take the
+# one item is one suite, JOBS workers (default nproc) each take the
 # next item, run it with its output in a file of its own and, when it ended,
 # append that file whole to the console under one lock, so the output of two
 # suites never mixes.  The result lines are written in the suite order, so
@@ -493,7 +495,7 @@ run_suites() {
         done
     done
     if [ "$n" -gt 0 ]; then
-        jobs="${MANAGE_JOBS:-$(nproc)}"
+        jobs="$JOBS"
         [ "$jobs" -le "$n" ] || jobs="$n"
         : > "$q/console.lock"
         echo "--- $R_VERB: $n suites, $jobs workers ---"
@@ -1171,7 +1173,7 @@ qa2_gates() {
     echo "unit pty functional valgrind coverage result-format static-full"
 }
 
-# run_queue <label> <dir-name> <items...>: the items through a queue of MANAGE_JOBS
+# run_queue <label> <dir-name> <items...>: the items through a queue of JOBS
 # workers, each a manage.sh of its own with its output in its own file,
 # appended whole under one lock when it ends.  Every item runs; each gets a
 # "NAME PASS" or "NAME FAIL" line.
@@ -1181,7 +1183,7 @@ run_queue() {
     : > "$dir/console.lock"
     for item in $items; do rm -f "$dir/$item.out" "$dir/$item.rc"; done
     # shellcheck disable=SC2086,SC2016
-    printf '%s\n' $items | xargs -P "${MANAGE_JOBS:-$(nproc)}" -I{} bash -c '
+    printf '%s\n' $items | xargs -P "$JOBS" -I{} bash -c '
         dir="$1" manage="$2" item="$3" code=0
         "$manage" "$item" > "$dir/$item.out" 2>&1 || code=$?
         echo "$code" > "$dir/$item.rc"

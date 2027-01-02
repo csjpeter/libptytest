@@ -2,11 +2,11 @@
 
 `manage.sh` runs the suites of `test`, `functional`, `pty`, `valgrind` and
 `coverage` through one work queue (`run_suites`): one item is one suite (one
-file of `build/tests/<category>/bin/`), `MANAGE_JOBS` workers (default
+file of `build/tests/<category>/bin/`), `JOBS` workers (default
 `nproc`) each take the next item, run it with its output in a file of its
 own and append the whole file to the console under one lock. The result
 file lists the suites in the serial order. Nothing needs the devboard.
-`MANAGE_JOBS=1` is the serial run.
+`JOBS=1` is the serial run.
 
 The `scripts` step of `check` runs its independent checks through a queue of
 the same width, each with its own output and scratch directory
@@ -42,7 +42,7 @@ would be added (`needs: NAME`): the queue then holds a lock of that name.
 
 ## Measured (PTY-44, 8 cores, three runs each, wall seconds, same machine)
 
-| verb | `MANAGE_JOBS=1` | `MANAGE_JOBS=8` (3 runs) |
+| verb | `JOBS=1` | `JOBS=8` (3 runs) |
 |---|---|---|
 | test | 1.28 | 1.28, 1.26, 1.34 |
 | pty | 3.65 | 2.70, 2.70, 2.78 |
